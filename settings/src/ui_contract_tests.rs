@@ -4,8 +4,14 @@ const UI: &str = include_str!("../ui/main.slint");
 fn printing_is_native_searchable_and_actions_use_exact_job_identity() {
     let main = include_str!("main.rs");
     for label in [
-        "Printing", "Printers", "Print Queue", "Print Jobs", "Print History",
-        "Printer Status", "Printer Connectivity", "CUPS",
+        "Printing",
+        "Printers",
+        "Print Queue",
+        "Print Jobs",
+        "Print History",
+        "Printer Status",
+        "Printer Connectivity",
+        "CUPS",
     ] {
         assert!(main.contains(&format!("(\"{label}\", \"printing\", 13)")));
     }
@@ -62,10 +68,18 @@ fn full_mouse_setup_has_visible_entry_and_confirmation_controls() {
         .next()
         .unwrap();
     assert!(buttons.contains("root.ms-start-setup()"));
-    let wizard = UI.split("if root.ms-setup-active: Rectangle {").nth(1).unwrap()
-        .split("// ── Help overlay").next().unwrap();
+    let wizard = UI
+        .split("if root.ms-setup-active: Rectangle {")
+        .nth(1)
+        .unwrap()
+        .split("// ── Help overlay")
+        .next()
+        .unwrap();
     for action in ["arm", "retry", "skip", "next", "save", "cancel"] {
-        assert!(wizard.contains(&format!("root.ms-{action}-setup()")), "missing visible setup action: {action}");
+        assert!(
+            wizard.contains(&format!("root.ms-{action}-setup()")),
+            "missing visible setup action: {action}"
+        );
     }
     assert!(wizard.contains("root.ms-setup-phase == \"review\""));
     assert!(UI.contains("else if root.ms-setup-active {\n            root.ms-cancel-setup();"));
@@ -76,7 +90,9 @@ fn backgrounds_use_glass_without_fading_foreground_controls() {
     assert!(UI.contains("background: Theme.bg.transparentize(1.0 - Theme.opacity)"));
     assert!(UI.contains("panel: bg_light.transparentize(88%)"));
     assert!(UI.matches("background: Theme.panel;").count() >= 40);
-    assert!(!UI.lines().any(|line| line.trim_start().starts_with("opacity:")));
+    assert!(!UI
+        .lines()
+        .any(|line| line.trim_start().starts_with("opacity:")));
     for semantic_state in [
         "model-row.disabled ? Theme.fg_dim : Theme.fg",
         "root.wifi-scanning ? Theme.fg_dim : Theme.fg",
@@ -275,14 +291,25 @@ fn dropdown_and_slider_inputs_are_controlled_and_never_assigned_internally() {
     let dropdown = component("ResDropdown");
     assert!(dropdown.contains("in property <int> current-index"));
     assert!(!dropdown.contains("in-out property <int> current-index"));
-    assert!(!dropdown.contains("current-index ="), "ResDropdown assigns current-index");
+    assert!(
+        !dropdown.contains("current-index ="),
+        "ResDropdown assigns current-index"
+    );
     assert!(dropdown.contains("root.selected(idx);"));
 
     let slider = component("ThemeSlider");
     assert!(slider.contains("in property <float> value"));
     assert!(!slider.contains("in-out property <float> value"));
-    for assignment in ["root.value =", "root.value +=", "value = clamp", "value = round"] {
-        assert!(!slider.contains(assignment), "ThemeSlider assigns its value: {assignment}");
+    for assignment in [
+        "root.value =",
+        "root.value +=",
+        "value = clamp",
+        "value = round",
+    ] {
+        assert!(
+            !slider.contains(assignment),
+            "ThemeSlider assigns its value: {assignment}"
+        );
     }
     assert!(slider.contains("root.changed(root.value-at(self.mouse-x));"));
     // The fill starts at the left edge, like the knob.
@@ -298,7 +325,9 @@ fn dropdown_and_slider_inputs_are_controlled_and_never_assigned_internally() {
         ("xr-smoothing", "xr-set-smoothing"),
     ] {
         assert!(UI.contains(&format!("value: root.{property};")));
-        assert!(UI.contains(&format!("changed(v) => {{ root.{property} = v; root.{callback}(v); }}")));
+        assert!(UI.contains(&format!(
+            "changed(v) => {{ root.{property} = v; root.{callback}(v); }}"
+        )));
     }
 }
 
@@ -308,8 +337,14 @@ fn display_controls_read_the_selected_row_of_disp_monitors() {
         ("[string]> disp-selected-modes", "available-modes"),
         ("int> disp-selected-mode-index", "current-mode-index"),
         ("float> disp-selected-scale", "scale"),
-        ("[string]> disp-selected-orientations", "orientation-options"),
-        ("int> disp-selected-orientation", "current-orientation-index"),
+        (
+            "[string]> disp-selected-orientations",
+            "orientation-options",
+        ),
+        (
+            "int> disp-selected-orientation",
+            "current-orientation-index",
+        ),
     ] {
         let declaration = format!(
             "out property <{property}: root.disp-selection-valid ? root.disp-monitors[root.disp-selected-index].{field} :"
@@ -329,8 +364,16 @@ fn display_controls_read_the_selected_row_of_disp_monitors() {
     // The orientation list comes from the row (it can name transforms 4–7).
     assert!(!tab.contains("model: [\"Landscape\""));
     // Nothing in the tab writes a displayed value; only the selection index.
-    for property in ["disp-selected-scale", "disp-selected-orientation", "disp-selected-mode-index", "disp-monitors"] {
-        assert!(!UI.contains(&format!("root.{property} =")), "{property} assigned in UI");
+    for property in [
+        "disp-selected-scale",
+        "disp-selected-orientation",
+        "disp-selected-mode-index",
+        "disp-monitors",
+    ] {
+        assert!(
+            !UI.contains(&format!("root.{property} =")),
+            "{property} assigned in UI"
+        );
     }
 }
 
@@ -347,7 +390,10 @@ fn duplicated_display_selection_setters_are_gone() {
         "set_disp_selected_mode_index",
         "set_disp_selected_modes",
     ] {
-        assert!(rust.iter().all(|source| !source.contains(setter)), "{setter} still exists");
+        assert!(
+            rust.iter().all(|source| !source.contains(setter)),
+            "{setter} still exists"
+        );
     }
     for property in [
         "disp-selected-orientation:",
@@ -357,12 +403,14 @@ fn duplicated_display_selection_setters_are_gone() {
     ] {
         for kind in ["in property <", "in-out property <"] {
             assert!(
-                !UI.lines().any(|line| line.contains(kind) && line.contains(property)),
+                !UI.lines()
+                    .any(|line| line.contains(kind) && line.contains(property)),
                 "{property} is still writable"
             );
         }
     }
-    assert!(include_str!("display/ui.rs").contains("ui.set_disp_selected_index(controller.model.selected_index());"));
+    assert!(include_str!("display/ui.rs")
+        .contains("ui.set_disp_selected_index(controller.model.selected_index());"));
 }
 
 #[test]
@@ -383,7 +431,9 @@ fn display_tab_never_shows_unverified_or_stale_state_as_applicable() {
     assert!(tab.contains("if root.disp-primary-settable: VerticalLayout"));
     assert!(tab.contains("Move workspace 1 here"));
     let rect = component("MonitorRect");
-    assert!(rect.contains("private property <bool> narrow: size-measure.preferred-width + 8px > root.width;"));
+    assert!(rect.contains(
+        "private property <bool> narrow: size-measure.preferred-width + 8px > root.width;"
+    ));
     assert!(rect.contains("text: root.narrow ? root.sublabel-two-line : root.sublabel;"));
     assert!(!rect.contains("overflow: elide"));
 }
@@ -423,8 +473,9 @@ fn display_primary_monitor_can_be_chosen_in_place_with_or_without_the_policy() {
         "disp-primary-note-elsewhere",
     ] {
         assert!(
-            UI.lines()
-                .any(|line| line.contains("in property <") && line.contains(&format!("{property}:"))),
+            UI.lines().any(
+                |line| line.contains("in property <") && line.contains(&format!("{property}:"))
+            ),
             "{property} is not an in property"
         );
         assert!(
@@ -470,7 +521,11 @@ fn dictation_says_when_the_model_is_missing_and_how_to_get_it() {
     let rust = include_str!("main.rs");
     assert!(rust.contains("dictation::launch_model_download(&cfg.model)"));
     // Startup, the status poll and the end of an install all refresh model state.
-    assert_eq!(rust.matches("refresh_dictation_models(&ui, cfg.as_ref());").count(), 3);
+    assert_eq!(
+        rust.matches("refresh_dictation_models(&ui, cfg.as_ref());")
+            .count(),
+        3
+    );
 }
 
 #[test]
@@ -488,7 +543,10 @@ fn keypad_tab_is_wired_and_flashes_only_as_a_dry_run_by_default() {
     ] {
         assert!(keypad.contains(needle), "missing: {needle}");
     }
-    assert!(!keypad.contains("Theme.bg.transparentize"), "cards use Theme.panel, not another window fill");
+    assert!(
+        !keypad.contains("Theme.bg.transparentize"),
+        "cards use Theme.panel, not another window fill"
+    );
     assert!(UI.contains("label: \"Keypad\""));
     assert!(UI.contains("if root.active-tab == 11 { root.kp-refresh(); }"));
 
@@ -497,13 +555,20 @@ fn keypad_tab_is_wired_and_flashes_only_as_a_dry_run_by_default() {
     assert!(main.contains("(\"Keypad\", \"keypad\", 11)"));
     assert!(main.contains("keypad::ui::install(&ui)"));
     let keypad_rs = include_str!("keypad/mod.rs");
-    assert!(keypad_rs.contains("std::env::var(\"SMPLOS_KEYPAD_REAL_FLASH\").as_deref() == Ok(\"1\")"));
+    assert!(
+        keypad_rs.contains("std::env::var(\"SMPLOS_KEYPAD_REAL_FLASH\").as_deref() == Ok(\"1\")")
+    );
     let ui_rs = include_str!("keypad/ui.rs");
     assert!(ui_rs.contains("let execute = super::real_flash_enabled();"));
 }
 
 fn keypad_page() -> &'static str {
-    UI.split("// KEYPAD TAB").nth(1).unwrap().split("// MOUSE TAB").next().unwrap()
+    UI.split("// KEYPAD TAB")
+        .nth(1)
+        .unwrap()
+        .split("// MOUSE TAB")
+        .next()
+        .unwrap()
 }
 
 // The source of one top-level component, up to the next top-level component.
@@ -523,7 +588,11 @@ fn component_source(name: &str) -> &'static str {
 // The editor rows live once, in the shared components, and every tab that
 // assigns actions binds them instead of repeating the markup.
 fn assert_uses_shared_assignment_components(page: &str, tab: &str) {
-    for component in ["AssignProfileEditor {", "AssignActionEditor {", "AssignBindingList {"] {
+    for component in [
+        "AssignProfileEditor {",
+        "AssignActionEditor {",
+        "AssignBindingList {",
+    ] {
         assert_eq!(page.matches(component).count(), 1, "{tab}: {component}");
     }
     for repeated in [
@@ -533,7 +602,10 @@ fn assert_uses_shared_assignment_components(page: &str, tab: &str) {
         "Apply to control",
         "for row in ",
     ] {
-        assert!(!page.contains(repeated), "{tab} repeats a shared row: {repeated}");
+        assert!(
+            !page.contains(repeated),
+            "{tab} repeats a shared row: {repeated}"
+        );
     }
 }
 
@@ -542,11 +614,20 @@ fn assignment_rows_are_shared_components_not_copies() {
     assert_uses_shared_assignment_components(keypad_page(), "Keypad");
     assert_uses_shared_assignment_components(mouse_page(), "Mouse");
     let profile = component_source("AssignProfileEditor");
-    for row in ["text: \"Profile\";", "text: \"Window class\";", "text: \"Window title\";", "text: \"Add app\";"] {
+    for row in [
+        "text: \"Profile\";",
+        "text: \"Window class\";",
+        "text: \"Window title\";",
+        "text: \"Add app\";",
+    ] {
         assert!(profile.contains(row), "AssignProfileEditor: {row}");
     }
     let action = component_source("AssignActionEditor");
-    for row in ["text: \"Action\";", "text: \"Only if installed\";", "@children"] {
+    for row in [
+        "text: \"Action\";",
+        "text: \"Only if installed\";",
+        "@children",
+    ] {
         assert!(action.contains(row), "AssignActionEditor: {row}");
     }
     assert!(component_source("AssignBindingList").contains("for row in root.rows: Rectangle {"));
@@ -555,19 +636,40 @@ fn assignment_rows_are_shared_components_not_copies() {
 #[test]
 fn keypad_tab_states_its_device_scope_first() {
     let keypad = keypad_page();
-    let scope = keypad.find("// ── Which keypads this supports").expect("scope note");
-    let device = keypad.find("// ── Device: keypad (sysfs) and the keypad app").unwrap();
-    assert!(scope < device, "the scope note comes before the device card");
-    for needle in ["text: root.kp-scope-text;", "text: root.kp-scope-help;", "clicked => { root.kp-open-scope-help(); }"] {
+    let scope = keypad
+        .find("// ── Which keypads this supports")
+        .expect("scope note");
+    let device = keypad
+        .find("// ── Device: keypad (sysfs) and the keypad app")
+        .unwrap();
+    assert!(
+        scope < device,
+        "the scope note comes before the device card"
+    );
+    for needle in [
+        "text: root.kp-scope-text;",
+        "text: root.kp-scope-help;",
+        "clicked => { root.kp-open-scope-help(); }",
+    ] {
         assert!(keypad.contains(needle), "missing: {needle}");
     }
     // The text comes from smplOS's keypad registry (generated registry.rs).
     use crate::keypad::registry::{SCOPE, SCOPE_HELP, SUPPORTED_IDS};
-    assert!(SCOPE.starts_with("Supports CH552 macro keypads (USB ID 1189:8890)"), "{SCOPE}");
+    assert!(
+        SCOPE.starts_with("Supports CH552 macro keypads (USB ID 1189:8890)"),
+        "{SCOPE}"
+    );
     assert!(SCOPE.contains("\"MINI KeyBoard\"-style pads with 3 to 16 keys and up to 3 knobs"));
-    assert!(SCOPE.contains("Planned, not working yet: Elgato Stream Deck."), "planned devices are named, not supported");
+    assert!(
+        SCOPE.contains("Planned, not working yet: Elgato Stream Deck."),
+        "planned devices are named, not supported"
+    );
     assert!(SCOPE_HELP.contains("keypad-ctl present (or lsusb) finds USB ID 1189:8890"));
-    assert_eq!(SUPPORTED_IDS, [("1189", "8890")], "a planned Stream Deck is not detected as supported");
+    assert_eq!(
+        SUPPORTED_IDS,
+        [("1189", "8890")],
+        "a planned Stream Deck is not detected as supported"
+    );
     assert!(!SUPPORTED_IDS.iter().any(|(v, _)| *v == "0fd9"));
     let ui_rs = include_str!("keypad/ui.rs");
     assert!(ui_rs.contains("KEYPAD.md#which-keypads-work"));
@@ -579,14 +681,22 @@ fn keypad_app_status_offers_start_only_when_told_to() {
     assert!(keypad.contains("text: root.kp-app-text;"));
     assert!(keypad.contains("if root.kp-show-start: KeypadButton {"));
     assert!(keypad.contains("clicked => { root.kp-start-app(); }"));
-    for gone in ["kp-service-text", "kp-service(\"restart\")", "Keypad service", "detection"] {
+    for gone in [
+        "kp-service-text",
+        "kp-service(\"restart\")",
+        "Keypad service",
+        "detection",
+    ] {
         assert!(!keypad.contains(gone), "stale: {gone}");
     }
     let ui_rs = include_str!("keypad/ui.rs");
     assert!(ui_rs.contains("super::app_summary(&st.status.app, pad.is_some())"));
     let mod_rs = include_str!("keypad/mod.rs");
     assert!(mod_rs.contains("\"--user\", \"start\", SERVICE"));
-    assert!(!mod_rs.contains("\"status\", \"--service\""), "status comes from sysfs, not keypad-ctl");
+    assert!(
+        !mod_rs.contains("\"status\", \"--service\""),
+        "status comes from sysfs, not keypad-ctl"
+    );
 }
 
 #[test]
@@ -605,8 +715,18 @@ fn keypad_variant_picker_has_previews_custom_grid_and_detected_mode() {
     ] {
         assert!(keypad.contains(needle), "missing: {needle}");
     }
-    let dropdown = UI.split("component KeypadVariantDropdown").nth(1).unwrap().split("\ncomponent ").next().unwrap();
-    assert_eq!(dropdown.matches("KeypadMiniPad {").count(), 2, "a schematic for the choice and for every entry");
+    let dropdown = UI
+        .split("component KeypadVariantDropdown")
+        .nth(1)
+        .unwrap()
+        .split("\ncomponent ")
+        .next()
+        .unwrap();
+    assert_eq!(
+        dropdown.matches("KeypadMiniPad {").count(),
+        2,
+        "a schematic for the choice and for every entry"
+    );
     let ui_rs = include_str!("keypad/ui.rs");
     assert!(ui_rs.contains("menu.push(entry(\"Custom…\".into(), ck, cn, cc));"));
 }
@@ -614,8 +734,13 @@ fn keypad_variant_picker_has_previews_custom_grid_and_detected_mode() {
 #[test]
 fn keypad_advanced_reaches_what_was_hand_edited() {
     let keypad = keypad_page();
-    let advanced = keypad.split("// ── Advanced: what would otherwise be hand-edited in the file ──").nth(1).unwrap()
-        .split("// ── Save ──").next().unwrap();
+    let advanced = keypad
+        .split("// ── Advanced: what would otherwise be hand-edited in the file ──")
+        .nth(1)
+        .unwrap()
+        .split("// ── Save ──")
+        .next()
+        .unwrap();
     for needle in [
         r#"for mode[idx] in ["Automatic", "Keymap (compatible)", "Raw (fastest, firmware 2.0.2+)"]: Rectangle {"#,
         "clicked => { root.kp-set-input-mode(idx); }",
@@ -631,7 +756,10 @@ fn keypad_advanced_reaches_what_was_hand_edited() {
     ] {
         assert!(advanced.contains(needle), "advanced: {needle}");
     }
-    assert!(UI.contains("in-out property <bool> kp-advanced-open: false;"), "collapsed by default");
+    assert!(
+        UI.contains("in-out property <bool> kp-advanced-open: false;"),
+        "collapsed by default"
+    );
     // The profile and action editors are shared with the Mouse tab: the page
     // binds them to kp-* and the components own the rows.
     for needle in [
@@ -651,8 +779,14 @@ fn keypad_advanced_reaches_what_was_hand_edited() {
         assert!(profile_editor.contains(needle), "profile editor: {needle}");
     }
     assert!(component_source("AssignActionEditor").contains("text <=> root.needs-text;"));
-    assert!(!UI.contains("kp-apply-profile-class"), "one Apply for name, class and title");
-    assert!(keypad.contains("clicked => { root.kp-remove-shift(); }"), "unsupported shift bindings can be removed");
+    assert!(
+        !UI.contains("kp-apply-profile-class"),
+        "one Apply for name, class and title"
+    );
+    assert!(
+        keypad.contains("clicked => { root.kp-remove-shift(); }"),
+        "unsupported shift bindings can be removed"
+    );
     for needle in [
         "clicked => { root.kp-convert-shift(); }",
         "selected(i) => { root.kp-select-layer(i); }",
@@ -676,8 +810,19 @@ fn keypad_advanced_reaches_what_was_hand_edited() {
     ] {
         assert!(action_editor.contains(needle), "locked editor: {needle}");
     }
-    let canvas = UI.split("component KeypadCanvas").nth(1).unwrap().split("\ncomponent ").next().unwrap();
-    for needle in ["if control.held: Text {", r#"text: "held";"#, "if control.holds && !control.seen: Text {", "font-italic: control.blocked;"] {
+    let canvas = UI
+        .split("component KeypadCanvas")
+        .nth(1)
+        .unwrap()
+        .split("\ncomponent ")
+        .next()
+        .unwrap();
+    for needle in [
+        "if control.held: Text {",
+        r#"text: "held";"#,
+        "if control.holds && !control.seen: Text {",
+        "font-italic: control.blocked;",
+    ] {
         assert!(canvas.contains(needle), "canvas: {needle}");
     }
     let advanced_rs = include_str!("keypad/ui.rs");
@@ -687,12 +832,23 @@ fn keypad_advanced_reaches_what_was_hand_edited() {
         assert!(!advanced_rs.contains(claim), "{claim}");
     }
     assert!(advanced_rs.contains("Layers apply in list order"));
-    for needle in ["fn direct_route(", "super::set_option(k, v)", "wizard_input_begin(st)", "wizard_input_end(st, w.restore_input.take())"] {
+    for needle in [
+        "fn direct_route(",
+        "super::set_option(k, v)",
+        "wizard_input_begin(st)",
+        "wizard_input_end(st, w.restore_input.take())",
+    ] {
         assert!(advanced_rs.contains(needle), "{needle}");
     }
     let ui_rs = include_str!("keypad/ui.rs");
-    assert!(ui_rs.contains("super::input_summary(st.status.input.as_ref(), st.status.app.running(), firmware, &mode)"));
-    assert!(ui_rs.contains("(set in the file)"), "a file's custom auto-hide value is shown, not blank");
+    let compact = ui_rs.split_whitespace().collect::<String>();
+    assert!(compact.contains(
+        "super::input_summary(st.status.input.as_ref(),st.status.app.running(),firmware,&mode,)"
+    ));
+    assert!(
+        ui_rs.contains("(set in the file)"),
+        "a file's custom auto-hide value is shown, not blank"
+    );
 }
 
 #[test]
@@ -713,15 +869,40 @@ fn keypad_cheatsheet_card_label_and_preview_are_wired() {
     ] {
         assert!(keypad.contains(needle), "missing: {needle}");
     }
-    assert!(UI.contains("in property <float> kp-sheet-opacity: 0.35;"), "the default uses the theme-colored frosted baseline");
-    let preview = UI.split("component KeypadSheetPreview").nth(1).unwrap().split("\ncomponent ").next().unwrap();
+    assert!(
+        UI.contains("in property <float> kp-sheet-opacity: 0.35;"),
+        "the default uses the theme-colored frosted baseline"
+    );
+    let preview = UI
+        .split("component KeypadSheetPreview")
+        .nth(1)
+        .unwrap()
+        .split("\ncomponent ")
+        .next()
+        .unwrap();
     assert!(preview.contains("background: Theme.popup-bg.transparentize(1 - min(1, min(Theme.popup-opacity, 0.35) * root.intensity));"), "frosted popup-role alpha on the background only");
-    assert!(preview.contains("font-italic: c.bound && !c.active;"), "inactive is shown by shape, not color alone");
-    assert!(keypad.contains("viewport-width: max(self.width, 640px, tab11-content.min-width);"), "wide previews scroll");
+    assert!(
+        preview.contains("font-italic: c.bound && !c.active;"),
+        "inactive is shown by shape, not color alone"
+    );
+    assert!(
+        keypad.contains("viewport-width: max(self.width, 640px, tab11-content.min-width);"),
+        "wide previews scroll"
+    );
     let ui_rs = include_str!("keypad/ui.rs");
-    assert!(ui_rs.contains("super::sheet_preview(daemon.as_deref(), &scratch, &text, &class, &context)"));
-    let on_input = ui_rs.split("fn on_input(").nth(1).unwrap().split("\nfn ").next().unwrap();
-    assert!(on_input.contains("sync_editor_text(ui);"), "identify must refresh the editor's text fields");
+    assert!(ui_rs
+        .contains("super::sheet_preview(daemon.as_deref(), &scratch, &text, &class, &context)"));
+    let on_input = ui_rs
+        .split("fn on_input(")
+        .nth(1)
+        .unwrap()
+        .split("\nfn ")
+        .next()
+        .unwrap();
+    assert!(
+        on_input.contains("sync_editor_text(ui);"),
+        "identify must refresh the editor's text fields"
+    );
     assert!(ui_rs.contains("if (self.sheet && config::sheet_slot(&self.slot()))"));
     for needle in [
         "if root.kp-label-enabled && root.kp-sheet-supported && root.kp-icon-picker-open: KeypadIconPicker {",
@@ -732,19 +913,58 @@ fn keypad_cheatsheet_card_label_and_preview_are_wired() {
     ] {
         assert!(keypad.contains(needle), "missing: {needle}");
     }
-    let picker = UI.split("component KeypadIconPicker").nth(1).unwrap().split("\ncomponent ").next().unwrap();
-    for needle in ["clicked => { root.picked(\"\"); }", "clicked => { root.picked(\"none\"); }", "font-family: KeypadIcons.family;"] {
+    let picker = UI
+        .split("component KeypadIconPicker")
+        .nth(1)
+        .unwrap()
+        .split("\ncomponent ")
+        .next()
+        .unwrap();
+    for needle in [
+        "clicked => { root.picked(\"\"); }",
+        "clicked => { root.picked(\"none\"); }",
+        "font-family: KeypadIcons.family;",
+    ] {
         assert!(picker.contains(needle), "picker: {needle}");
     }
     // Icons appear wherever bindings do: layout, binding list and preview.
-    let canvas = UI.split("component KeypadCanvas").nth(1).unwrap().split("\ncomponent ").next().unwrap();
+    let canvas = UI
+        .split("component KeypadCanvas")
+        .nth(1)
+        .unwrap()
+        .split("\ncomponent ")
+        .next()
+        .unwrap();
     assert!(canvas.contains("text: control.glyph;"));
-    let preview = UI.split("component KeypadSheetPreview").nth(1).unwrap().split("\ncomponent ").next().unwrap();
-    assert!(preview.contains("text: c.glyph;") && preview.contains("for line[i] in c.lines: Rectangle {"));
-    assert!(component_source("AssignBindingList").contains(r#"text: row.warning ? "!" : row.glyph;"#));
-    let show = ui_rs.split("ui.on_kp_show_sheet(").nth(1).unwrap().split("\n    let weak").next().unwrap();
-    assert!(show.contains("super::hide_sheet()"), "Show on screen never leaves a sheet up for good");
-    assert!(ui_rs.contains("o.click_through &= *ms > 0;"), "until hidden needs a clickable sheet");
+    let preview = UI
+        .split("component KeypadSheetPreview")
+        .nth(1)
+        .unwrap()
+        .split("\ncomponent ")
+        .next()
+        .unwrap();
+    assert!(
+        preview.contains("text: c.glyph;")
+            && preview.contains("for line[i] in c.lines: Rectangle {")
+    );
+    assert!(
+        component_source("AssignBindingList").contains(r#"text: row.warning ? "!" : row.glyph;"#)
+    );
+    let show = ui_rs
+        .split("ui.on_kp_show_sheet(")
+        .nth(1)
+        .unwrap()
+        .split("\n    let weak")
+        .next()
+        .unwrap();
+    assert!(
+        show.contains("super::hide_sheet()"),
+        "Show on screen never leaves a sheet up for good"
+    );
+    assert!(
+        ui_rs.contains("o.click_through &= *ms > 0;"),
+        "until hidden needs a clickable sheet"
+    );
 }
 
 #[test]
@@ -763,19 +983,46 @@ fn keypad_theme_intensity_preserves_storage_and_uses_popup_theme_updates() {
         assert!(keypad.contains(needle), "missing: {needle}");
     }
     assert!(!keypad.contains(r#"text: "Opacity";"#));
-    let preview = UI.split("component KeypadSheetPreview").nth(1).unwrap().split("\ncomponent ").next().unwrap();
-    assert!(preview.contains("property <float> intensity: KeypadSheetStyle.intensity(root.sheet-opacity);"));
-    assert!(!preview.contains("Theme.opacity"), "Settings' application alpha is not popup alpha");
-    assert!(!preview.contains("Theme.bg."), "the popup uses the unmodified theme background");
+    let preview = UI
+        .split("component KeypadSheetPreview")
+        .nth(1)
+        .unwrap()
+        .split("\ncomponent ")
+        .next()
+        .unwrap();
+    assert!(preview
+        .contains("property <float> intensity: KeypadSheetStyle.intensity(root.sheet-opacity);"));
+    assert!(
+        !preview.contains("Theme.opacity"),
+        "Settings' application alpha is not popup alpha"
+    );
+    assert!(
+        !preview.contains("Theme.bg."),
+        "the popup uses the unmodified theme background"
+    );
     let main = include_str!("main.rs");
-    let popup = main.split("theme::watch(ThemeRole::Popup,").nth(1).unwrap().split("ui.set_active_tab").next().unwrap();
+    let popup = main
+        .split("theme::watch(ThemeRole::Popup,")
+        .nth(1)
+        .unwrap()
+        .split("ui.set_active_tab")
+        .next()
+        .unwrap();
     assert!(popup.contains("theme.set_popup_bg(palette.bg);"));
     assert!(popup.contains("theme.set_popup_opacity(palette.opacity);"));
-    assert!(main.contains("theme::watch(ThemeRole::Application,"), "Settings keeps its existing window theme role");
+    assert!(
+        main.contains("theme::watch(ThemeRole::Application,"),
+        "Settings keeps its existing window theme role"
+    );
     let ui_rs = include_str!("keypad/ui.rs");
     assert!(ui_rs.contains(r#""cheatsheet.opacity" => "Cheatsheet theme intensity".into(),"#));
-    assert!(ui_rs.contains(r#"out.push(("cheatsheet.opacity".to_string(), config::number(after.opacity)));"#));
-    assert!(include_str!("keypad/config.rs").contains("theme intensity uses a stored value from 0.05 to 1.0 (0.35 is the frosted baseline)"));
+    let compact = ui_rs.split_whitespace().collect::<String>();
+    assert!(compact.contains(
+        r#"out.push(("cheatsheet.opacity".to_string(),config::number(after.opacity),));"#
+    ));
+    assert!(include_str!("keypad/config.rs").contains(
+        "theme intensity uses a stored value from 0.05 to 1.0 (0.35 is the frosted baseline)"
+    ));
 }
 
 #[test]
@@ -785,7 +1032,9 @@ fn keypad_theme_intensity_contract_covers_quantization_and_theme_relative_alpha(
     // Guard the actual Slint expressions before checking their numeric contract.
     assert!(UI.contains("let scaled = saved * 20;"));
     assert!(UI.contains("let lower = floor(scaled);"));
-    assert!(UI.contains("let class = scaled - lower == 0.5 ? round(lower / 2) * 2 : round(scaled);"));
+    assert!(
+        UI.contains("let class = scaled - lower == 0.5 ? round(lower / 2) * 2 : round(scaled);")
+    );
     assert!(UI.contains("return class / 7;"));
     assert!(UI.contains("min(1, min(Theme.popup-opacity, 0.35) * root.intensity)"));
     assert!(UI.contains("round(KeypadSheetStyle.intensity(root.kp-sheet-opacity) * 100)"));
@@ -815,13 +1064,28 @@ fn keypad_theme_intensity_contract_covers_quantization_and_theme_relative_alpha(
             };
             let intensity = actual_class / 7.0;
             let alpha = (palette.opacity.min(0.35) * intensity).min(1.0);
-            assert_eq!(actual_class, scaled.round_ties_even(), "EWW rounding: saved={saved}");
+            assert_eq!(
+                actual_class,
+                scaled.round_ties_even(),
+                "EWW rounding: saved={saved}"
+            );
             assert_eq!(actual_class, class, "saved={saved}");
             assert_eq!((intensity * 100.0).round(), percent, "saved={saved}");
-            let expected = if popup >= 0.35 { frosted } else { popup * class / 7.0 };
-            assert!((alpha - expected).abs() < 0.000001, "popup={popup}, saved={saved}");
+            let expected = if popup >= 0.35 {
+                frosted
+            } else {
+                popup * class / 7.0
+            };
+            assert!(
+                (alpha - expected).abs() < 0.000001,
+                "popup={popup}, saved={saved}"
+            );
             if saved == 0.35 {
-                assert_eq!(alpha, popup.min(0.35), "neutral is frosted even for an opaque theme");
+                assert_eq!(
+                    alpha,
+                    popup.min(0.35),
+                    "neutral is frosted even for an opaque theme"
+                );
             }
         }
     }
@@ -874,7 +1138,9 @@ fn masked(source: &str) -> String {
 
 /// From the `{` that ends `opener` to its matching `}`.
 fn braced_block(source: &'static str, opener: &str) -> &'static str {
-    let start = source.find(opener).unwrap_or_else(|| panic!("no `{opener}`"));
+    let start = source
+        .find(opener)
+        .unwrap_or_else(|| panic!("no `{opener}`"));
     let open = start + opener.rfind('{').expect("the opener ends at its brace");
     let code = masked(source);
     let mut depth = 0usize;
@@ -914,7 +1180,10 @@ fn elements_without(source: &str, names: &[&str], property: &str) -> Vec<String>
             if start > 0 && in_name(bytes[start - 1]) {
                 continue;
             }
-            let Some(open) = code[from..].find(|c: char| !c.is_whitespace()).map(|n| from + n) else {
+            let Some(open) = code[from..]
+                .find(|c: char| !c.is_whitespace())
+                .map(|n| from + n)
+            else {
                 continue;
             };
             if bytes[open] != b'{' {
@@ -966,7 +1235,10 @@ fn the_text_color_check_sees_what_it_should() {
     assert_eq!(uncolored_texts("if x: Text { font-size: 12px; }").len(), 1);
     assert_eq!(uncolored_texts("TextInput { text <=> x; }").len(), 1);
     // A colour of a child, of another property, in a comment or in a string is not its own.
-    assert_eq!(uncolored_texts("Text { Rectangle { color: red; } }").len(), 1);
+    assert_eq!(
+        uncolored_texts("Text { Rectangle { color: red; } }").len(),
+        1
+    );
     assert_eq!(uncolored_texts("Text { border-color: red; }").len(), 1);
     assert_eq!(uncolored_texts("Text { // color: red;\n }").len(), 1);
     assert_eq!(uncolored_texts("Text { /* color: red; */ }").len(), 1);
@@ -985,8 +1257,14 @@ fn the_property_check_wants_the_whole_property_on_the_element_itself() {
     assert_eq!(check("TextInput { }"), 1);
     // Another property, a child's property, and a longer name are not it.
     assert_eq!(check("TextInput { selection-background-color: red; }"), 1);
-    assert_eq!(check("TextInput { Rectangle { selection-foreground-color: red; } }"), 1);
-    assert_eq!(check("TextInput { my-selection-foreground-color: red; }"), 1);
+    assert_eq!(
+        check("TextInput { Rectangle { selection-foreground-color: red; } }"),
+        1
+    );
+    assert_eq!(
+        check("TextInput { my-selection-foreground-color: red; }"),
+        1
+    );
     // `color` is not satisfied by the selection colours that end in it.
     let colors = "TextInput { selection-background-color: red; selection-foreground-color: red; }";
     assert_eq!(elements_without(colors, &["TextInput"], "color").len(), 1);
@@ -1007,7 +1285,10 @@ fn every_text_input_sets_its_selection_colors() {
     // which come from the desktop colour scheme.
     for property in ["selection-background-color", "selection-foreground-color"] {
         let missing = elements_without(UI, &["TextInput"], property);
-        assert!(missing.is_empty(), "TextInput without {property}: {missing:#?}");
+        assert!(
+            missing.is_empty(),
+            "TextInput without {property}: {missing:#?}"
+        );
     }
 }
 
@@ -1024,7 +1305,10 @@ fn text_fields_are_built_from_the_themed_text_input() {
         "selection-background-color: Theme.accent;",
         "selection-foreground-color: Theme.bg;",
     ] {
-        assert!(themed.contains(setting), "ThemedTextInput lacks `{setting}`");
+        assert!(
+            themed.contains(setting),
+            "ThemedTextInput lacks `{setting}`"
+        );
     }
     assert!(UI.contains("component SearchInput inherits ThemedTextInput {"));
 }
@@ -1033,14 +1317,20 @@ fn text_fields_are_built_from_the_themed_text_input() {
 fn texts_in_the_mouse_tab_and_the_shared_assignment_components_set_a_color() {
     for (name, source) in [
         ("the Mouse page", mouse_page()),
-        ("AssignProfileEditor", component_source("AssignProfileEditor")),
+        (
+            "AssignProfileEditor",
+            component_source("AssignProfileEditor"),
+        ),
         ("AssignActionEditor", component_source("AssignActionEditor")),
         ("AssignBindingList", component_source("AssignBindingList")),
         ("DeviceCanvas", component_source("DeviceCanvas")),
     ] {
         assert!(source.contains("Text {"), "{name} has no Text to check");
         let missing = uncolored_texts(source);
-        assert!(missing.is_empty(), "{name}: Text without a color: {missing:#?}");
+        assert!(
+            missing.is_empty(),
+            "{name}: Text without a color: {missing:#?}"
+        );
     }
 }
 
@@ -1052,8 +1342,17 @@ fn mouse_tab_is_wired_into_the_sidebar_command_line_and_search() {
     assert!(main.contains("(\"Mouse\", \"mouse\", 12)"));
     assert!(main.contains("mouse::ui::install(&ui)"));
     assert!(include_str!("mouse/ui.rs").contains("const MOUSE_TAB: i32 = 12;"));
-    let button: String = UI.split("label: \"Mouse\";").nth(1).unwrap().chars().take(300).collect();
-    assert!(button.contains("active: root.active-tab == 12;"), "{button}");
+    let button: String = UI
+        .split("label: \"Mouse\";")
+        .nth(1)
+        .unwrap()
+        .chars()
+        .take(300)
+        .collect();
+    assert!(
+        button.contains("active: root.active-tab == 12;"),
+        "{button}"
+    );
     assert!(button.contains("root.active-tab = 12;"), "{button}");
     assert!(UI.contains("if root.active-tab == 12 { root.ms-entered(); }"));
 }
@@ -1082,7 +1381,10 @@ fn mouse_search_labels_and_highlights_agree() {
     let searchable: BTreeSet<&str> = include_str!("main.rs")
         .lines()
         .filter_map(|line| {
-            let (label, _) = line.trim().strip_prefix("(\"")?.split_once("\", \"mouse\", 12)")?;
+            let (label, _) = line
+                .trim()
+                .strip_prefix("(\"")?
+                .split_once("\", \"mouse\", 12)")?;
             Some(label).filter(|label| *label != "Mouse")
         })
         .collect();
@@ -1106,7 +1408,11 @@ fn mouse_highlight_cards_stay_in_view_while_a_cold_start_settles() {
         format!("changed _hl => {{ if highlighted {{ {scroll} }} }}"),
         format!("changed y => {{ if settling && highlighted {{ {scroll} }} }}"),
     ] {
-        assert_eq!(page.matches(hook.as_str()).count(), 2, "one per highlight card: {hook}");
+        assert_eq!(
+            page.matches(hook.as_str()).count(),
+            2,
+            "one per highlight card: {hook}"
+        );
     }
     for card in ["ms-pointer-card", "ms-buttons-card"] {
         for needle in [
@@ -1151,7 +1457,11 @@ fn mouse_page_shows_the_model_and_only_reports_changes() {
             .find(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
             .map_or(code.len(), |n| start + n);
         let after = code[end..].trim_start();
-        assert!(!after.starts_with('=') || after.starts_with("=="), "the page assigns {}", &code[start..end]);
+        assert!(
+            !after.starts_with('=') || after.starts_with("=="),
+            "the page assigns {}",
+            &code[start..end]
+        );
         from = end;
     }
     assert!(page.contains("root.ms-identifying ? \"Stop identifying\" : \"Identify buttons\""));

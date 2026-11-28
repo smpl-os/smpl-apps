@@ -15,6 +15,15 @@ use std::time::Duration;
 
 const MAX_REPLY: usize = 8 * 1024 * 1024;
 
+#[derive(Clone, Copy)]
+struct WindowPlacement {
+    x: i32,
+    y: i32,
+    width: u32,
+    height: u32,
+    focus_after_placement: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Action {
     SelectWorkspace(i32),
@@ -659,13 +668,23 @@ impl HyprlandWorker {
     }
 
     fn place_panel(&self, monitor: &str, x: i32, y: i32) -> Result<(), WorkerError> {
-        self.place_matching_window(monitor, x, y, 0, 0, false, |client| {
-            client.pid == i64::from(std::process::id())
-                && client.class.as_deref() == Some("smpl-bar")
-                && client.title.as_deref().is_some_and(|title| {
-                    title == "smpl-bar" || title.starts_with("smpl-bar:panel-")
-                })
-        })
+        self.place_matching_window(
+            monitor,
+            WindowPlacement {
+                x,
+                y,
+                width: 0,
+                height: 0,
+                focus_after_placement: false,
+            },
+            |client| {
+                client.pid == i64::from(std::process::id())
+                    && client.class.as_deref() == Some("smpl-bar")
+                    && client.title.as_deref().is_some_and(|title| {
+                        title == "smpl-bar" || title.starts_with("smpl-bar:panel-")
+                    })
+            },
+        )
     }
 
     fn place_window(
@@ -677,21 +696,27 @@ impl HyprlandWorker {
         width: u32,
         height: u32,
     ) -> Result<(), WorkerError> {
-        self.place_matching_window(monitor, x, y, width, height, true, |client| {
-            client.pid == i64::from(std::process::id())
-                && client.class.as_deref() == Some("smpl-bar")
-                && client.title.as_deref() == Some(title)
-        })
+        self.place_matching_window(
+            monitor,
+            WindowPlacement {
+                x,
+                y,
+                width,
+                height,
+                focus_after_placement: true,
+            },
+            |client| {
+                client.pid == i64::from(std::process::id())
+                    && client.class.as_deref() == Some("smpl-bar")
+                    && client.title.as_deref() == Some(title)
+            },
+        )
     }
 
     fn place_matching_window(
         &self,
         monitor: &str,
-        x: i32,
-        y: i32,
-        width: u32,
-        height: u32,
-        focus_after_placement: bool,
+        placement: WindowPlacement,
         matches: impl Fn(&HyprPanelClient) -> bool,
     ) -> Result<(), WorkerError> {
         let mut client = None;
@@ -718,7 +743,7 @@ impl HyprlandWorker {
                 ))?;
             }
         }
-        if width > 0 && height > 0 {
+        if placement.width > 0 && placement.height > 0 {
             if !client.floating {
                 self.dispatch(format!(
                     "hl.dsp.window.set_floating({{window=hl.get_window('address:{}'),value=true}})",
@@ -726,8 +751,8 @@ impl HyprlandWorker {
                 ))?;
             }
             let reply = self.request(&format!(
-                "dispatch resizewindowpixel exact {width} {height},address:{}",
-                client.address
+                "dispatch resizewindowpixel exact {} {},address:{}",
+                placement.width, placement.height, client.address
             ))?;
             if String::from_utf8_lossy(&reply).trim() != "ok" {
                 return Err(WorkerError::Message(format!(
@@ -737,8 +762,8 @@ impl HyprlandWorker {
             }
         }
         let reply = self.request(&format!(
-            "dispatch movewindowpixel exact {x} {y},address:{}",
-            client.address
+            "dispatch movewindowpixel exact {} {},address:{}",
+            placement.x, placement.y, client.address
         ))?;
         if String::from_utf8_lossy(&reply).trim() != "ok" {
             return Err(WorkerError::Message(format!(
@@ -746,7 +771,7 @@ impl HyprlandWorker {
                 String::from_utf8_lossy(&reply).trim()
             )));
         }
-        if focus_after_placement {
+        if placement.focus_after_placement {
             self.dispatch(format!(
                 "hl.dsp.focus({{window=hl.get_window('address:{}')}})",
                 client.address

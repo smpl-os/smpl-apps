@@ -8,19 +8,19 @@
 //! The GUI subscribes to the `StatusChanged` signal and updates its Slint
 //! model on every change (progress ticks, completion, errors).
 
-use sync_center::config::{
-    Config, DirectorySync, PostSyncAction, SyncProfile as ConfigProfile, VolumeIdentifier,
-};
-use sync_center::mounts::{device_for_mount_path, uuid_for_device};
+use rfd::FileDialog;
+use slint::{Model, ModelRc, SharedString, VecModel};
+use smpl_common::theme::{ThemePalette, ThemeRole};
+use std::cell::RefCell;
 use std::env;
 use std::fs;
 use std::process::{Command, Stdio};
 use std::rc::Rc;
-use std::cell::RefCell;
 use std::time::{SystemTime, UNIX_EPOCH};
-use rfd::FileDialog;
-use slint::{Model, ModelRc, SharedString, VecModel};
-use smpl_common::theme::{ThemePalette, ThemeRole};
+use sync_center::config::{
+    Config, DirectorySync, PostSyncAction, SyncProfile as ConfigProfile, VolumeIdentifier,
+};
+use sync_center::mounts::{device_for_mount_path, uuid_for_device};
 
 slint::include_modules!();
 
@@ -172,7 +172,8 @@ impl DaemonProxy {
     }
 
     fn sync_now(&self, profile_id: &str) -> bool {
-        self.call::<_, bool>("SyncNow", &profile_id).unwrap_or(false)
+        self.call::<_, bool>("SyncNow", &profile_id)
+            .unwrap_or(false)
     }
     fn sync_all(&self) -> bool {
         self.call::<_, bool>("SyncAll", &()).unwrap_or(false)
@@ -249,9 +250,18 @@ fn apply_status_to_model(model: &ModelRc<SyncProfile>, status: &serde_json::Valu
             }
         };
 
-        let state = entry.get("state").and_then(|v| v.as_str()).unwrap_or("idle");
-        let progress = entry.get("progress").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
-        let last_sync = entry.get("last_sync").and_then(|v| v.as_str()).unwrap_or("");
+        let state = entry
+            .get("state")
+            .and_then(|v| v.as_str())
+            .unwrap_or("idle");
+        let progress = entry
+            .get("progress")
+            .and_then(|v| v.as_f64())
+            .unwrap_or(0.0) as f32;
+        let last_sync = entry
+            .get("last_sync")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
         let error = entry.get("error").and_then(|v| v.as_str()).unwrap_or("");
 
         p.is_syncing = state == "syncing" || state == "queued";
@@ -279,7 +289,11 @@ fn export_profiles_to_file(config: &Config) -> String {
         .save_file()
     {
         Some(p) => match fs::write(&p, &profiles_json) {
-            Ok(_) => format!("✓ Exported {} profile(s) to {}", config.profiles.len(), p.display()),
+            Ok(_) => format!(
+                "✓ Exported {} profile(s) to {}",
+                config.profiles.len(),
+                p.display()
+            ),
             Err(e) => format!("Cannot write file: {}", e),
         },
         None => String::new(),
@@ -341,7 +355,10 @@ fn start_signal_listener(window_weak: slint::Weak<MainWindow>) {
             let conn = match zbus::blocking::Connection::session() {
                 Ok(c) => c,
                 Err(e) => {
-                    eprintln!("Signal listener: D-Bus connect failed: {} — retrying in 2 s", e);
+                    eprintln!(
+                        "Signal listener: D-Bus connect failed: {} — retrying in 2 s",
+                        e
+                    );
                     std::thread::sleep(std::time::Duration::from_secs(2));
                     continue;
                 }
@@ -362,26 +379,22 @@ fn start_signal_listener(window_weak: slint::Weak<MainWindow>) {
                 }
             };
 
-            let mut iter = match zbus::blocking::MessageIterator::for_match_rule(
-                rule,
-                &conn,
-                Some(64),
-            ) {
-                Ok(i) => i,
-                Err(e) => {
-                    eprintln!("Signal listener: subscribe failed: {} — retrying in 2 s", e);
-                    std::thread::sleep(std::time::Duration::from_secs(2));
-                    continue;
-                }
-            };
+            let mut iter =
+                match zbus::blocking::MessageIterator::for_match_rule(rule, &conn, Some(64)) {
+                    Ok(i) => i,
+                    Err(e) => {
+                        eprintln!("Signal listener: subscribe failed: {} — retrying in 2 s", e);
+                        std::thread::sleep(std::time::Duration::from_secs(2));
+                        continue;
+                    }
+                };
 
             // Inner receive loop — runs until the iterator is exhausted or errors.
             loop {
                 match iter.next() {
                     Some(Ok(msg)) => {
                         if let Ok(json_str) = msg.body().deserialize::<String>() {
-                            if let Ok(status) =
-                                serde_json::from_str::<serde_json::Value>(&json_str)
+                            if let Ok(status) = serde_json::from_str::<serde_json::Value>(&json_str)
                             {
                                 let w = window_weak.clone();
                                 let _ = slint::invoke_from_event_loop(move || {
@@ -394,10 +407,7 @@ fn start_signal_listener(window_weak: slint::Weak<MainWindow>) {
                         }
                     }
                     Some(Err(e)) => {
-                        eprintln!(
-                            "Signal listener error: {} — reconnecting in 2 s",
-                            e
-                        );
+                        eprintln!("Signal listener error: {} — reconnecting in 2 s", e);
                         break; // fall through to reconnect
                     }
                     None => break, // iterator exhausted
@@ -443,8 +453,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // machines we proceed sooner; on slow ones we don't time out prematurely.
     if !is_daemon_running() {
         let _ = start_daemon();
-        let deadline =
-            std::time::Instant::now() + std::time::Duration::from_secs(3);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
         loop {
             std::thread::sleep(std::time::Duration::from_millis(100));
             if is_daemon_running() {
@@ -493,7 +502,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 ui.set_dialog_error_message("".into());
                 set_volume_choices(&ui);
                 let id_index = ui.get_dialog_volume_identifier_index();
-                if (id_index == 0 || id_index == 1) && ui.get_dialog_volume_identifier_value().is_empty() {
+                if (id_index == 0 || id_index == 1)
+                    && ui.get_dialog_volume_identifier_value().is_empty()
+                {
                     let choices = ui.get_dialog_volume_choices();
                     let uuid_choices = ui.get_dialog_volume_uuid_choices();
                     let idx = ui.get_dialog_volume_choice_index();
@@ -590,7 +601,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         move |idx| {
             let idx_usize = idx as usize;
             // Guard: refuse if syncing (UI also disables the button)
-            if profiles_model.row_data(idx_usize).map(|p| p.is_syncing).unwrap_or(false) {
+            if profiles_model
+                .row_data(idx_usize)
+                .map(|p| p.is_syncing)
+                .unwrap_or(false)
+            {
                 return;
             }
             if idx_usize < profiles_model.row_count() {
@@ -611,8 +626,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let profiles_model = profiles_model.clone();
         move || {
             // Check if any profile is already syncing
-            let any_syncing = (0..profiles_model.row_count())
-                .any(|i| profiles_model.row_data(i).map(|p| p.is_syncing).unwrap_or(false));
+            let any_syncing = (0..profiles_model.row_count()).any(|i| {
+                profiles_model
+                    .row_data(i)
+                    .map(|p| p.is_syncing)
+                    .unwrap_or(false)
+            });
             if any_syncing {
                 return;
             }
@@ -677,9 +696,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 None => return false,
             };
             let id_index = ui.get_dialog_volume_identifier_index();
-            let id_type = if id_index == 0 { "label" } else if id_index == 1 { "uuid" } else { "marker" };
+            let id_type = if id_index == 0 {
+                "label"
+            } else if id_index == 1 {
+                "uuid"
+            } else {
+                "marker"
+            };
 
-            if (id_index == 0 || id_index == 1) && ui.get_dialog_volume_identifier_value().is_empty() {
+            if (id_index == 0 || id_index == 1)
+                && ui.get_dialog_volume_identifier_value().is_empty()
+            {
                 let choices = ui.get_dialog_volume_choices();
                 let uuid_choices = ui.get_dialog_volume_uuid_choices();
                 let sel = ui.get_dialog_volume_choice_index();
@@ -702,25 +729,43 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let id_value = ui.get_dialog_volume_identifier_value().to_string();
 
             if ui.get_dialog_volume_choices().row_count() == 0 {
-                ui.set_dialog_error_message("No mounted USB volume found. Mount your USB drive first.".into());
+                ui.set_dialog_error_message(
+                    "No mounted USB volume found. Mount your USB drive first.".into(),
+                );
                 return false;
             }
 
             let mut missing = Vec::new();
-            if name.trim().is_empty() { missing.push("Name"); }
-            if source.trim().is_empty() { missing.push("Source"); }
-            if dest.trim().is_empty() { missing.push("Destination"); }
-            if id_value.trim().is_empty() { missing.push("USB identifier"); }
+            if name.trim().is_empty() {
+                missing.push("Name");
+            }
+            if source.trim().is_empty() {
+                missing.push("Source");
+            }
+            if dest.trim().is_empty() {
+                missing.push("Destination");
+            }
+            if id_value.trim().is_empty() {
+                missing.push("USB identifier");
+            }
             if !missing.is_empty() {
-                ui.set_dialog_error_message(format!("Missing required fields: {}", missing.join(", ")).into());
+                ui.set_dialog_error_message(
+                    format!("Missing required fields: {}", missing.join(", ")).into(),
+                );
                 return false;
             }
             ui.set_dialog_error_message("".into());
 
             let identifier = match id_type {
-                "label" => VolumeIdentifier::Label { value: id_value.clone() },
-                "uuid"  => VolumeIdentifier::UUID  { value: id_value.clone() },
-                _       => VolumeIdentifier::Marker { path: id_value.clone() },
+                "label" => VolumeIdentifier::Label {
+                    value: id_value.clone(),
+                },
+                "uuid" => VolumeIdentifier::UUID {
+                    value: id_value.clone(),
+                },
+                _ => VolumeIdentifier::Marker {
+                    path: id_value.clone(),
+                },
             };
 
             let excludes: Vec<String> = ui
@@ -849,9 +894,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     });
 
-    main_window.on_close({
-        move || std::process::exit(0)
-    });
+    main_window.on_close(move || std::process::exit(0));
 
     main_window.run()?;
     Ok(())
