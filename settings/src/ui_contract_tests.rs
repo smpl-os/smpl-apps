@@ -843,7 +843,7 @@ fn keypad_advanced_reaches_what_was_hand_edited() {
     let ui_rs = include_str!("keypad/ui.rs");
     let compact = ui_rs.split_whitespace().collect::<String>();
     assert!(compact.contains(
-        "super::input_summary(st.status.input.as_ref(),st.status.app.running(),firmware,&mode,)"
+        "super::input_summary(st.status.input.as_ref(),st.status.app.running(),firmware,&mode);"
     ));
     assert!(
         ui_rs.contains("(set in the file)"),
@@ -1018,7 +1018,7 @@ fn keypad_theme_intensity_preserves_storage_and_uses_popup_theme_updates() {
     assert!(ui_rs.contains(r#""cheatsheet.opacity" => "Cheatsheet theme intensity".into(),"#));
     let compact = ui_rs.split_whitespace().collect::<String>();
     assert!(compact.contains(
-        r#"out.push(("cheatsheet.opacity".to_string(),config::number(after.opacity),));"#
+        r#"out.push(("cheatsheet.opacity".to_string(),config::number(after.opacity)));"#
     ));
     assert!(include_str!("keypad/config.rs").contains(
         "theme intensity uses a stored value from 0.05 to 1.0 (0.35 is the frosted baseline)"
