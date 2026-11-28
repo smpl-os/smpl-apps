@@ -414,16 +414,18 @@ class SmplBarContracts(unittest.TestCase):
             )):
             compositor.index("\n}\n\nfn event_needs_snapshot")
         ]
-        self.assertIn("width, height, true, |client|", popup)
+        self.assertIn("WindowPlacement {", popup)
+        self.assertIn("focus_after_placement: true", popup)
         self.assertLess(placement.index("movewindowpixel"), placement.index(
             "hl.dsp.focus({{window=hl.get_window('address:{}')}})"
         ))
-        self.assertIn("if focus_after_placement", placement)
+        self.assertIn("if placement.focus_after_placement", placement)
         panel = compositor[
             compositor.index("    fn place_panel("):
             compositor.index("    fn place_window(")
         ]
-        self.assertIn("0, 0, false, |client|", panel)
+        self.assertIn("WindowPlacement {", panel)
+        self.assertIn("focus_after_placement: false", panel)
 
 
 if __name__ == "__main__":
