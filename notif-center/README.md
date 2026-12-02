@@ -15,6 +15,11 @@ From this directory:
 - Dismiss one: `dunstctl history-rm <id>`
 - Clear all: `dunstctl history-clear`
 
+History and mutation commands have a 250 ms process-group timeout. A failed or
+timed-out refresh retains the last good UI snapshot instead of clearing it.
+Synchronous Hyprland activation cleanup commands use the same bound; detached
+launches are not waited on.
+
 ### Open (row click / Enter)
 
 Activation goes through the shared dispatch function

@@ -1,8 +1,124 @@
 use chrono::{DateTime, Local};
 use serde_json::Value;
-use std::process::Command;
+use std::io::Read;
+use std::process::{Command, ExitStatus, Stdio};
+use std::sync::mpsc;
+use std::thread;
+use std::time::{Duration, Instant};
 
 const MAX_NOTIFICATIONS: usize = 50;
+const COMMAND_TIMEOUT: Duration = Duration::from_millis(250);
+
+#[derive(Debug)]
+pub(crate) enum BoundedCommandError {
+    Io(std::io::Error),
+    TimedOut,
+}
+
+#[derive(Debug)]
+pub(crate) struct BoundedOutput {
+    pub status: ExitStatus,
+    pub stdout: Vec<u8>,
+    pub stderr: Vec<u8>,
+}
+
+fn kill_command_group(child: &mut std::process::Child) {
+    #[cfg(unix)]
+    {
+        let process_group = -(child.id() as libc::pid_t);
+        if unsafe { libc::kill(process_group, libc::SIGKILL) } == 0 {
+            return;
+        }
+    }
+    let _ = child.kill();
+}
+
+pub(crate) fn bounded_output(
+    command: &mut Command,
+    timeout: Duration,
+) -> Result<BoundedOutput, BoundedCommandError> {
+    command.stdout(Stdio::piped()).stderr(Stdio::piped());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
+
+    let mut child = command.spawn().map_err(BoundedCommandError::Io)?;
+    let stdout = child.stdout.take().expect("stdout pipe must be available");
+    let stderr = child.stderr.take().expect("stderr pipe must be available");
+    let (stdout_tx, stdout_rx) = mpsc::channel();
+    let (stderr_tx, stderr_rx) = mpsc::channel();
+
+    let stdout_reader = thread::spawn(move || {
+        let mut pipe = stdout;
+        let mut bytes = Vec::new();
+        let result = pipe.read_to_end(&mut bytes).map(|_| bytes);
+        let _ = stdout_tx.send(result);
+    });
+    let stderr_reader = thread::spawn(move || {
+        let mut pipe = stderr;
+        let mut bytes = Vec::new();
+        let result = pipe.read_to_end(&mut bytes).map(|_| bytes);
+        let _ = stderr_tx.send(result);
+    });
+
+    let deadline = Instant::now() + timeout;
+    let mut status = None;
+    let mut stdout_result = None;
+    let mut stderr_result = None;
+    loop {
+        if status.is_none() {
+            status = child.try_wait().map_err(BoundedCommandError::Io)?;
+        }
+        if stdout_result.is_none() {
+            stdout_result = stdout_rx.try_recv().ok();
+        }
+        if stderr_result.is_none() {
+            stderr_result = stderr_rx.try_recv().ok();
+        }
+        if let (Some(status), Some(stdout_result), Some(stderr_result)) =
+            (status, stdout_result.as_ref(), stderr_result.as_ref())
+        {
+            let _ = stdout_reader.join();
+            let _ = stderr_reader.join();
+            return Ok(BoundedOutput {
+                status,
+                stdout: stdout_result
+                    .as_ref()
+                    .map_err(|error| {
+                        BoundedCommandError::Io(std::io::Error::new(
+                            error.kind(),
+                            error.to_string(),
+                        ))
+                    })?
+                    .clone(),
+                stderr: stderr_result
+                    .as_ref()
+                    .map_err(|error| {
+                        BoundedCommandError::Io(std::io::Error::new(
+                            error.kind(),
+                            error.to_string(),
+                        ))
+                    })?
+                    .clone(),
+            });
+        }
+
+        if Instant::now() >= deadline {
+            kill_command_group(&mut child);
+            let _ = child.wait();
+            return Err(BoundedCommandError::TimedOut);
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn dunstctl(args: &[&str]) -> Result<BoundedOutput, BoundedCommandError> {
+    let mut command = Command::new("dunstctl");
+    command.args(args);
+    bounded_output(&mut command, COMMAND_TIMEOUT)
+}
 
 #[derive(Clone, Debug)]
 pub struct Notification {
@@ -36,9 +152,7 @@ fn action_for_notification(appname: &str, summary: &str, body: &str) -> String {
     let b = body.to_lowercase();
     // Match by appname (most reliable — set via notify-send -a),
     // or by summary/body text as fallback.
-    if a == "launch-webapp"
-        || s.contains("web app launch error")
-        || b.contains("launch-webapp.log")
+    if a == "launch-webapp" || s.contains("web app launch error") || b.contains("launch-webapp.log")
     {
         debug_log("action_for_notification -> __OPEN_WEBAPP_LOG__");
         return "__OPEN_WEBAPP_LOG__".to_string();
@@ -55,7 +169,10 @@ pub(crate) fn debug_log(msg: &str) {
     let line = format!("{ts} {msg}\n");
     // Write to ~/.cache only (no /mnt host-share logging)
     let cache_path = format!("{cache}/smplos/notif-center-debug.log");
-    let _ = std::fs::OpenOptions::new().create(true).append(true).open(&cache_path)
+    let _ = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&cache_path)
         .map(|mut f| std::io::Write::write_all(&mut f, line.as_bytes()));
 }
 
@@ -101,11 +218,7 @@ fn spawn_detached(args: &[&str]) -> bool {
     let bin_exists = std::path::Path::new(bin).exists();
     debug_log(&format!("spawn_detached: bin={bin:?} exists={bin_exists}"));
     if !bin_exists {
-        // Try to find it in PATH as a fallback hint
-        let which = Command::new("which").arg(bin).output();
-        let which_out = which.map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-            .unwrap_or_else(|_| "which-failed".to_string());
-        debug_log(&format!("spawn_detached: which {bin:?} => {which_out:?}"));
+        debug_log("spawn_detached: binary path is not absolute or does not exist");
     }
 
     // Collect env
@@ -116,13 +229,10 @@ fn spawn_detached(args: &[&str]) -> bool {
     // needs: its IS_HYPRLAND flag is true only when the signature is
     // nonempty (its envs.conf fallback may not carry the runtime-generated
     // signature), and gtk-launch D-Bus activation needs the session bus.
-    let hyprland_signature =
-        std::env::var("HYPRLAND_INSTANCE_SIGNATURE").unwrap_or_default();
-    let dbus_session_bus_address =
-        std::env::var("DBUS_SESSION_BUS_ADDRESS").unwrap_or_default();
+    let hyprland_signature = std::env::var("HYPRLAND_INSTANCE_SIGNATURE").unwrap_or_default();
+    let dbus_session_bus_address = std::env::var("DBUS_SESSION_BUS_ADDRESS").unwrap_or_default();
     let home = std::env::var("HOME").unwrap_or_default();
-    let path = std::env::var("PATH")
-        .unwrap_or_else(|_| "/usr/local/bin:/usr/bin:/bin".to_string());
+    let path = std::env::var("PATH").unwrap_or_else(|_| "/usr/local/bin:/usr/bin:/bin".to_string());
     let path = if path.contains("/usr/local/bin") {
         path
     } else {
@@ -139,7 +249,8 @@ fn spawn_detached(args: &[&str]) -> bool {
     let stderr_path = format!("{home}/.cache/smplos/notif-spawn-stderr.log");
     let _ = std::fs::create_dir_all(format!("{home}/.cache/smplos"));
     let stderr_file = std::fs::OpenOptions::new()
-        .create(true).append(true)
+        .create(true)
+        .append(true)
         .open(stderr_path)
         .ok()
         .map(std::process::Stdio::from)
@@ -181,11 +292,15 @@ fn open_webapp_log() -> bool {
     let cache = std::env::var("XDG_CACHE_HOME").unwrap_or_else(|_| format!("{home}/.cache"));
     let log_path = format!("{cache}/smplos/launch-webapp.log");
     let log_exists = std::path::Path::new(&log_path).exists();
-    debug_log(&format!("open_webapp_log: log_path={log_path:?} exists={log_exists}"));
+    debug_log(&format!(
+        "open_webapp_log: log_path={log_path:?} exists={log_exists}"
+    ));
 
     // Kill orphaned terminal windows before opening a new one.
     // Previous spawns may have left invisible st-wl windows on top of notif-center.
-    let _ = Command::new("pkill").args(["-x", "st-wl"]).output();
+    let mut pkill = Command::new("pkill");
+    pkill.args(["-x", "st-wl"]);
+    let _ = bounded_output(&mut pkill, COMMAND_TIMEOUT);
     debug_log("open_webapp_log: pkill st-wl done");
 
     // STRATEGY: use hyprctl dispatch exec which gives proper Hyprland floating placement.
@@ -193,9 +308,9 @@ fn open_webapp_log() -> bool {
     let hyprctl = "/usr/bin/hyprctl";
     if std::path::Path::new(hyprctl).exists() {
         // Kill any existing terminal windows first via hyprctl
-        let _ = Command::new(hyprctl)
-            .args(["dispatch", "killwindow", "class:terminal"])
-            .output();
+        let mut kill_window = Command::new(hyprctl);
+        kill_window.args(["dispatch", "killwindow", "class:terminal"]);
+        let _ = bounded_output(&mut kill_window, COMMAND_TIMEOUT);
         debug_log("open_webapp_log: hyprctl killwindow done");
 
         let exec_cmd = if log_exists {
@@ -205,17 +320,27 @@ fn open_webapp_log() -> bool {
             format!("terminal -e sh -c 'echo \"Log file not found: {log_path}\"; echo; echo \"Press Enter to close\"; read'")
         };
         let dispatch_rule = "[float;size 900 600;center]".to_string();
-        debug_log(&format!("open_webapp_log: hyprctl dispatch exec {dispatch_rule:?} {exec_cmd:?}"));
-        let result = Command::new(hyprctl)
-            .args(["dispatch", "exec", &format!("{dispatch_rule} {exec_cmd}")])
-            .output();
+        debug_log(&format!(
+            "open_webapp_log: hyprctl dispatch exec {dispatch_rule:?} {exec_cmd:?}"
+        ));
+        let mut dispatch = Command::new(hyprctl);
+        dispatch.args(["dispatch", "exec", &format!("{dispatch_rule} {exec_cmd}")]);
+        let result = bounded_output(&mut dispatch, COMMAND_TIMEOUT);
         match &result {
             Ok(o) => {
                 let stdout = String::from_utf8_lossy(&o.stdout);
                 let stderr = String::from_utf8_lossy(&o.stderr);
-                debug_log(&format!("open_webapp_log: hyprctl result status={} stdout={stdout:?} stderr={stderr:?}", o.status));
+                debug_log(&format!(
+                    "open_webapp_log: hyprctl result status={} stdout={stdout:?} stderr={stderr:?}",
+                    o.status
+                ));
             }
-            Err(e) => debug_log(&format!("open_webapp_log: hyprctl FAILED: {e}")),
+            Err(BoundedCommandError::TimedOut) => {
+                debug_log("open_webapp_log: hyprctl timed out");
+            }
+            Err(BoundedCommandError::Io(error)) => {
+                debug_log(&format!("open_webapp_log: hyprctl failed: {error}"));
+            }
         }
         return result.is_ok();
     }
@@ -228,7 +353,12 @@ fn open_webapp_log() -> bool {
     } else {
         // Last resort: zenity to at least show the path
         let msg = format!("Web App Log:\n{log_path}");
-        spawn_detached(&["/usr/bin/zenity", "--info", "--title=Web App Error Log", &format!("--text={msg}")])
+        spawn_detached(&[
+            "/usr/bin/zenity",
+            "--info",
+            "--title=Web App Error Log",
+            &format!("--text={msg}"),
+        ])
     };
     debug_log(&format!("open_webapp_log: fallback result={result}"));
     result
@@ -280,20 +410,32 @@ fn get_i64_path(v: &Value, path: &[&str]) -> Option<i64> {
     cur.as_i64()
 }
 
-pub fn get_notifications() -> Vec<Notification> {
-    let output = Command::new("dunstctl").arg("history").output();
-    let Ok(out) = output else {
-        debug_log("get_notifications: dunstctl failed to run");
-        return Vec::new();
+pub fn get_notifications() -> Option<Vec<Notification>> {
+    let out = match dunstctl(&["history"]) {
+        Ok(out) => out,
+        Err(BoundedCommandError::TimedOut) => {
+            debug_log("get_notifications: dunstctl timed out");
+            return None;
+        }
+        Err(BoundedCommandError::Io(error)) => {
+            debug_log(&format!(
+                "get_notifications: dunstctl failed to run: {error}"
+            ));
+            return None;
+        }
     };
 
     if !out.status.success() {
-        debug_log(&format!("get_notifications: dunstctl exited {}", out.status));
-        return Vec::new();
+        debug_log(&format!(
+            "get_notifications: dunstctl exited {}",
+            out.status
+        ));
+        return None;
     }
 
     let Ok(json) = serde_json::from_slice::<Value>(&out.stdout) else {
-        return Vec::new();
+        debug_log("get_notifications: invalid dunstctl JSON");
+        return None;
     };
 
     let Some(items) = json
@@ -301,18 +443,26 @@ pub fn get_notifications() -> Vec<Notification> {
         .and_then(|d| d.get(0))
         .and_then(Value::as_array)
     else {
-        return Vec::new();
+        debug_log("get_notifications: dunstctl JSON missing history data");
+        return None;
     };
 
     let mut notifications = Vec::new();
 
     for item in items {
         let id = get_i64_path(item, &["id", "data"]).unwrap_or(0) as i32;
-        let appname = get_str_path(item, &["appname", "data"]).unwrap_or("Unknown").to_string();
-        let desktop_entry =
-            get_str_path(item, &["desktop_entry", "data"]).unwrap_or("").to_string();
-        let summary = get_str_path(item, &["summary", "data"]).unwrap_or("").to_string();
-        let body = get_str_path(item, &["body", "data"]).unwrap_or("").to_string();
+        let appname = get_str_path(item, &["appname", "data"])
+            .unwrap_or("Unknown")
+            .to_string();
+        let desktop_entry = get_str_path(item, &["desktop_entry", "data"])
+            .unwrap_or("")
+            .to_string();
+        let summary = get_str_path(item, &["summary", "data"])
+            .unwrap_or("")
+            .to_string();
+        let body = get_str_path(item, &["body", "data"])
+            .unwrap_or("")
+            .to_string();
 
         if summary.is_empty() && body.is_empty() {
             continue;
@@ -337,24 +487,61 @@ pub fn get_notifications() -> Vec<Notification> {
             summary,
             body,
             date: dt.format("%b %d").to_string(),
-            time: dt.format("%I:%M %p").to_string().trim_start_matches('0').to_string(),
+            time: dt
+                .format("%I:%M %p")
+                .to_string()
+                .trim_start_matches('0')
+                .to_string(),
             action,
         });
     }
 
     notifications.truncate(MAX_NOTIFICATIONS);
-    notifications
+    Some(notifications)
 }
 
-pub fn dismiss_notification(id: i32) {
-    let _ = Command::new("dunstctl")
-        .arg("history-rm")
-        .arg(id.to_string())
-        .status();
+pub fn dismiss_notification(id: i32) -> bool {
+    match dunstctl(&["history-rm", &id.to_string()]) {
+        Ok(output) if output.status.success() => true,
+        Ok(output) => {
+            debug_log(&format!(
+                "dismiss_notification: dunstctl exited {}",
+                output.status
+            ));
+            false
+        }
+        Err(BoundedCommandError::TimedOut) => {
+            debug_log("dismiss_notification: dunstctl timed out");
+            false
+        }
+        Err(BoundedCommandError::Io(error)) => {
+            debug_log(&format!("dismiss_notification: dunstctl failed: {error}"));
+            false
+        }
+    }
 }
 
-pub fn clear_all_notifications() {
-    let _ = Command::new("dunstctl").arg("history-clear").status();
+pub fn clear_all_notifications() -> bool {
+    match dunstctl(&["history-clear"]) {
+        Ok(output) if output.status.success() => true,
+        Ok(output) => {
+            debug_log(&format!(
+                "clear_all_notifications: dunstctl exited {}",
+                output.status
+            ));
+            false
+        }
+        Err(BoundedCommandError::TimedOut) => {
+            debug_log("clear_all_notifications: dunstctl timed out");
+            false
+        }
+        Err(BoundedCommandError::Io(error)) => {
+            debug_log(&format!(
+                "clear_all_notifications: dunstctl failed: {error}"
+            ));
+            false
+        }
+    }
 }
 
 /// Outcome of dispatching a notification click.
@@ -396,7 +583,9 @@ pub fn decide_dispatch(appname: &str, desktop_entry: &str, action: &str) -> Disp
 
     // 1. Named action command (e.g. smplos-update)
     if !action.is_empty() {
-        return DispatchCmd::ShellAction { action: action.to_string() };
+        return DispatchCmd::ShellAction {
+            action: action.to_string(),
+        };
     }
 
     // 2. Use focus-or-launch which handles both focusing existing windows
@@ -444,7 +633,9 @@ pub fn dispatch_notification(
     run: &mut dyn FnMut(&DispatchCmd) -> bool,
 ) -> DispatchOutcome {
     let Some(n) = notifications.iter().find(|n| n.id == id) else {
-        debug_log(&format!("dispatch_notification: stale id={id} not in current list"));
+        debug_log(&format!(
+            "dispatch_notification: stale id={id} not in current list"
+        ));
         return DispatchOutcome::Stale;
     };
 

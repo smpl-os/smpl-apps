@@ -7,9 +7,9 @@ use backend::{
     clear_all_notifications, debug_log, dismiss_notification, dispatch_notification,
     execute_dispatch, get_notifications, Notification,
 };
-use smpl_common::theme::{self, ThemePalette, ThemeRole};
 use i_slint_backend_winit::WinitWindowAccessor;
 use slint::{Model, ModelRc, VecModel};
+use smpl_common::theme::{self, ThemePalette, ThemeRole};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -46,7 +46,10 @@ fn refresh_model(
     state: &Rc<RefCell<Vec<Notification>>>,
     model: &Rc<VecModel<NotificationItem>>,
 ) {
-    let notifications = get_notifications();
+    let Some(notifications) = get_notifications() else {
+        debug_log("refresh_model: keeping last notification snapshot");
+        return;
+    };
     *state.borrow_mut() = notifications.clone();
 
     model.set_vec(notifications.iter().map(to_ui_item).collect::<Vec<_>>());
@@ -165,9 +168,11 @@ fn main() -> Result<(), slint::PlatformError> {
         let ui_weak = ui.as_weak();
         ui.on_start_drag(move || {
             if let Some(ui) = ui_weak.upgrade() {
-                ui.window().with_winit_window(|winit_win: &i_slint_backend_winit::winit::window::Window| {
-                    let _ = winit_win.drag_window();
-                });
+                ui.window().with_winit_window(
+                    |winit_win: &i_slint_backend_winit::winit::window::Window| {
+                        let _ = winit_win.drag_window();
+                    },
+                );
             }
         });
     }

@@ -9,6 +9,7 @@ i-slint-backend-winit = { workspace = true }
 smpl-common           = { workspace = true }
 chrono                = { workspace = true }
 serde_json            = { workspace = true }
+libc                  = { workspace = true }
 
 [build-dependencies]
 slint-build = { workspace = true }

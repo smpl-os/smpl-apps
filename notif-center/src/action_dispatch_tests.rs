@@ -7,11 +7,12 @@
 //! history is touched; the recorded commands are the evidence.
 
 use crate::backend::{
-    decide_dispatch, dispatch_notification, session_env_passthrough, DispatchCmd,
-    DispatchOutcome, Notification,
+    bounded_output, decide_dispatch, dispatch_notification, session_env_passthrough,
+    BoundedCommandError, DispatchCmd, DispatchOutcome, Notification,
 };
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 fn notif(id: i32, appname: &str, desktop_entry: &str, action: &str) -> Notification {
     Notification {
@@ -27,7 +28,9 @@ fn notif(id: i32, appname: &str, desktop_entry: &str, action: &str) -> Notificat
     }
 }
 
-fn recording_run(record: &Rc<RefCell<Vec<DispatchCmd>>>) -> impl FnMut(&DispatchCmd) -> bool + use<'_> {
+fn recording_run(
+    record: &Rc<RefCell<Vec<DispatchCmd>>>,
+) -> impl FnMut(&DispatchCmd) -> bool + use<'_> {
     move |cmd| {
         record.borrow_mut().push(cmd.clone());
         true
@@ -40,7 +43,10 @@ fn stale_id_is_not_dispatched() {
     let record = Rc::new(RefCell::new(Vec::new()));
     let outcome = dispatch_notification(&list, 99, &mut recording_run(&record));
     assert_eq!(outcome, DispatchOutcome::Stale);
-    assert!(record.borrow().is_empty(), "stale click must not run any effect");
+    assert!(
+        record.borrow().is_empty(),
+        "stale click must not run any effect"
+    );
 }
 
 #[test]
@@ -100,7 +106,10 @@ fn empty_target_and_action_fails_without_running_any_effect() {
     let record = Rc::new(RefCell::new(Vec::new()));
     let outcome = dispatch_notification(&list, 11, &mut recording_run(&record));
     assert_eq!(outcome, DispatchOutcome::Failed);
-    assert!(record.borrow().is_empty(), "no target means no effect may run");
+    assert!(
+        record.borrow().is_empty(),
+        "no target means no effect may run"
+    );
 }
 
 #[test]
@@ -112,7 +121,11 @@ fn failed_effect_reports_failed_but_was_attempted() {
         false
     });
     assert_eq!(outcome, DispatchOutcome::Failed);
-    assert_eq!(record.borrow().len(), 1, "effect was attempted, spawn failed");
+    assert_eq!(
+        record.borrow().len(),
+        1,
+        "effect was attempted, spawn failed"
+    );
 }
 
 #[test]
@@ -156,9 +169,15 @@ fn session_env_forwards_hyprland_signature_and_dbus_bus() {
         Some("unix:path=/run/user/1000/bus")
     );
     // Pre-existing forwarding is preserved, not replaced.
-    assert_eq!(map.get("WAYLAND_DISPLAY").map(String::as_str), Some("wayland-0"));
+    assert_eq!(
+        map.get("WAYLAND_DISPLAY").map(String::as_str),
+        Some("wayland-0")
+    );
     assert_eq!(map.get("DISPLAY").map(String::as_str), Some(":1"));
-    assert_eq!(map.get("XDG_RUNTIME_DIR").map(String::as_str), Some("/run/user/1000"));
+    assert_eq!(
+        map.get("XDG_RUNTIME_DIR").map(String::as_str),
+        Some("/run/user/1000")
+    );
     assert_eq!(map.len(), 5);
 }
 
@@ -168,4 +187,17 @@ fn session_env_omits_empty_discriminators() {
     let keys: Vec<&str> = env.iter().map(|(k, _)| k.as_str()).collect();
     // Empty values must not be forwarded as empty discriminators.
     assert_eq!(keys, vec!["WAYLAND_DISPLAY", "XDG_RUNTIME_DIR"]);
+}
+
+#[test]
+fn hanging_command_is_bounded_and_descendants_are_killed() {
+    let mut command = std::process::Command::new("sh");
+    command.args(["-c", "sleep 10 & wait"]);
+    let started = Instant::now();
+    let result = bounded_output(&mut command, Duration::from_millis(30));
+    assert!(matches!(result, Err(BoundedCommandError::TimedOut)));
+    assert!(
+        started.elapsed() < Duration::from_secs(1),
+        "timed-out command blocked the UI thread"
+    );
 }

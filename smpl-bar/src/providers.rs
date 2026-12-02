@@ -21,6 +21,7 @@ const SYNC_SERVICE: &str = "org.smpl.SyncCenter";
 const SYNC_PATH: &str = "/org/smpl/SyncCenter";
 const SYNC_INTERFACE: &str = "org.smpl.SyncCenter";
 const SAMPLE_TIMEOUT: Duration = Duration::from_millis(450);
+const NOTIFICATION_TIMEOUT: Duration = Duration::from_millis(250);
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ProviderState {
@@ -494,27 +495,20 @@ impl ProviderWorker {
     }
 
     async fn refresh_notifications(&self) {
-        let count = bounded_output(["dunstctl", "count", "history"], SAMPLE_TIMEOUT)
-            .await
+        let (count_output, paused_output) = tokio::join!(
+            bounded_output(["dunstctl", "count", "history"], NOTIFICATION_TIMEOUT),
+            bounded_output(["dunstctl", "is-paused"], NOTIFICATION_TIMEOUT)
+        );
+        let count = count_output
             .and_then(|output| String::from_utf8_lossy(&output).trim().parse::<u32>().ok());
-        let paused = bounded_output(["dunstctl", "is-paused"], SAMPLE_TIMEOUT)
-            .await
-            .map(|output| String::from_utf8_lossy(&output).trim() == "true");
-        if count.is_none() || paused.is_none() {
-            let mut snapshot = self
-                .state
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            snapshot.state.notification_count = count;
-            snapshot.state.notifications_paused = paused;
-            snapshot.revision = snapshot.revision.wrapping_add(1);
-            return;
+        let paused = paused_output.map(|output| String::from_utf8_lossy(&output).trim() == "true");
+        if count.is_some() || paused.is_some() {
+            self.update(ProviderState {
+                notification_count: count,
+                notifications_paused: paused,
+                ..ProviderState::default()
+            });
         }
-        self.update(ProviderState {
-            notification_count: count,
-            notifications_paused: paused,
-            ..ProviderState::default()
-        });
     }
 
     async fn toggle_cheatsheet(&self) -> Result<(), String> {
@@ -936,6 +930,37 @@ mod tests {
         assert_eq!(state.ssid.as_deref(), Some("office"));
         assert_eq!(state.airplane, Some(true));
         assert_eq!(state.nightlight, Some(true));
+    }
+
+    #[test]
+    fn notification_probe_timeout_preserves_last_good_field() {
+        let mut state = ProviderState {
+            notification_count: Some(4),
+            notifications_paused: Some(true),
+            ..ProviderState::default()
+        };
+        merge_provider(
+            &mut state,
+            ProviderState {
+                notification_count: Some(5),
+                notifications_paused: None,
+                ..ProviderState::default()
+            },
+        );
+        assert_eq!(state.notification_count, Some(5));
+        assert_eq!(state.notifications_paused, Some(true));
+    }
+
+    #[tokio::test]
+    async fn hanging_notification_probe_is_bounded() {
+        let started = Instant::now();
+        let output =
+            bounded_output(["sh", "-c", "sleep 10 & wait"], Duration::from_millis(30)).await;
+        assert!(output.is_none());
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "timed-out command blocked provider thread"
+        );
     }
 
     #[test]

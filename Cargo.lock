@@ -2930,6 +2930,7 @@ version = "0.8.51"
 dependencies = [
  "chrono",
  "i-slint-backend-winit",
+ "libc",
  "serde_json",
  "slint",
  "slint-build",

@@ -101,7 +101,7 @@ Socket permissions are `0600`; the directory is `0700`.
 | Wi-Fi/network/VPN | NetworkManager session/system D-Bus properties and active-connection events |
 | Bluetooth | BlueZ ObjectManager and `Powered` property events |
 | Volume | One bounded `pactl subscribe` process; no process per UI frame |
-| Notifications | Native sync/D-Bus provider state plus bounded `dunstctl` refresh |
+| Notifications | Native sync/D-Bus provider state plus 250 ms concurrent `dunstctl` count/paused refresh; timed-out probes retain their last good field |
 | Battery/brightness/clock | Native sysfs/state and UI-local formatting |
 | Generic tray | Real `org.kde.StatusNotifierWatcher` fallback, host registration, item lifecycle, owner restart/removal, icon name/pixmap/attention/overlay variants, monochrome theme tinting, activation, scroll and native DBusMenu |
 | Fixed 32 px edge layout | The cross-axis size is calculated internally as 32 px; 28 px controls share one centered horizontal line with 24 px workspace/clock content. Legacy serialized `height` values are accepted and ignored |
