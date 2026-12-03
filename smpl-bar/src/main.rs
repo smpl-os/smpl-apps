@@ -1602,6 +1602,17 @@ fn open_window_switcher(
         .as_ref()
         .is_some_and(|popup| popup.ui.window().is_visible())
     {
+        if direction == PopupDirection::Commit {
+            let selected = popups
+                .borrow()
+                .window_switcher
+                .as_ref()
+                .map(|popup| popup.selected);
+            if !selected.is_some_and(|index| commit_window_switcher(popups, compositor, index)) {
+                return Err("window switcher selection is unavailable".to_owned());
+            }
+            return Ok(());
+        }
         {
             let mut popups = popups.borrow_mut();
             let popup = popups
@@ -1612,6 +1623,9 @@ fn open_window_switcher(
             refresh_window_switcher(popup);
         }
         return Ok(());
+    }
+    if direction == PopupDirection::Commit {
+        return Err("window switcher is not open".to_owned());
     }
 
     let windows = state.borrow().compositor.windows.clone();
@@ -1674,7 +1688,8 @@ fn initial_window_switcher_index(windows: &[Window], direction: PopupDirection) 
         (Some(0), PopupDirection::Prev) => windows.len() - 1,
         (Some(index), PopupDirection::Prev) => index - 1,
         (None, PopupDirection::Prev) => windows.len() - 1,
-        (None, PopupDirection::Next) => 0,
+        (None, PopupDirection::Next | PopupDirection::Commit)
+        | (Some(_), PopupDirection::Commit) => 0,
     }
 }
 
@@ -1724,19 +1739,27 @@ fn bind_window_switcher(
     let choose = popups.clone();
     let focus = compositor.clone();
     ui.on_choose(move |index| {
-        let handle = {
-            let popups = choose.borrow();
-            popups
-                .window_switcher
-                .as_ref()
-                .and_then(|popup| popup.windows.get(index.max(0) as usize))
-                .map(|window| window.handle.clone())
-        };
-        if let Some(handle) = handle {
-            choose.borrow_mut().close_all();
-            focus.send(Action::FocusWindow(handle));
-        }
+        let _ = commit_window_switcher(&choose, &focus, index.max(0) as usize);
     });
+}
+
+fn commit_window_switcher(
+    popups: &Rc<RefCell<PopupWindows>>,
+    compositor: &Rc<CompositorHandle>,
+    index: usize,
+) -> bool {
+    let handle = popups
+        .borrow()
+        .window_switcher
+        .as_ref()
+        .and_then(|popup| popup.windows.get(index))
+        .map(|window| window.handle.clone());
+    let Some(handle) = handle else {
+        return false;
+    };
+    popups.borrow_mut().close_all();
+    compositor.send(Action::FocusWindow(handle));
+    true
 }
 
 fn quick_toggle_command(name: &str) -> Option<&'static str> {
@@ -2559,6 +2582,7 @@ impl WindowSwitcherPopup {
                     self.selected - 1
                 }
             }
+            PopupDirection::Commit => self.selected,
         };
     }
 }
@@ -2917,6 +2941,7 @@ impl Arguments {
                     None => None,
                     Some("next") => Some(PopupDirection::Next),
                     Some("prev") => Some(PopupDirection::Prev),
+                    Some("commit") => Some(PopupDirection::Commit),
                     Some(value) => {
                         return Err(io::Error::new(
                             io::ErrorKind::InvalidInput,
@@ -3093,6 +3118,7 @@ mod tests {
             (None, PopupDirection::Next),
             (Some("next"), PopupDirection::Next),
             (Some("prev"), PopupDirection::Prev),
+            (Some("commit"), PopupDirection::Commit),
         ] {
             let mut arguments = vec!["popup", "window-switcher"];
             if let Some(value) = direction.0 {

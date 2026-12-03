@@ -384,6 +384,9 @@ class SmplBarContracts(unittest.TestCase):
         self.assertIn("popup window-switcher", (BAR / "README.md").read_text())
         self.assertIn('"window-switcher"', source)
         self.assertIn("PopupDirection", ipc)
+        self.assertIn("Commit", ipc)
+        self.assertIn("window-switcher [next|prev|commit]", (BAR / "README.md").read_text())
+        self.assertIn("commit_window_switcher(", source)
         self.assertNotIn("hyprctl", source)
 
     def test_quick_settings_escape_closes_popup_but_not_persistent_panel(self):

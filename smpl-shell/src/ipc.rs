@@ -47,6 +47,7 @@ pub enum Popup {
 pub enum PopupDirection {
     Next,
     Prev,
+    Commit,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -285,6 +286,17 @@ mod tests {
         let json = serde_json::to_string(&reverse).unwrap();
         assert!(json.contains(r#""direction":"prev""#));
         assert_eq!(serde_json::from_str::<Request>(&json).unwrap(), reverse);
+        let commit: Request = serde_json::from_str(
+            r#"{"command":"popup","name":"window-switcher","direction":"commit"}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            commit,
+            Request::Popup {
+                name: Popup::WindowSwitcher,
+                direction: Some(PopupDirection::Commit),
+            }
+        );
     }
 
     #[test]
