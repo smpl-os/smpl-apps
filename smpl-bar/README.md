@@ -76,6 +76,7 @@ apply|reload
 status|ensure
 identify|refresh|redraw
 popup quick-settings|usb|workspace-overview|keypad-cheatsheet
+popup window-switcher [next|prev]
 popup --close
 set-keypad-present yes|no
 keypad-sheet FILE|JSON|-
@@ -111,6 +112,7 @@ Socket permissions are `0600`; the directory is `0700`.
 | Quick Settings | Compact theme-token popup anchored at 430×500 on normal 1440p displays, with fixed four-column sliders, a 3/2/1-column card grid, monitor fitting, overflow-only vertical scroll indication, and the existing connectivity, airplane, night light, DND, dictation, audio, brightness, settings and power actions |
 | Keypad cheatsheet | Typed JSON UI plus Control Surface `CheatsheetChanged`/`CheatsheetVisibilityChanged`; real X11 input-shape pass-through |
 | Keypad safety | Wayland click-through requests are rejected unless a real compositor input region is available; the JSON flag never makes an unsafe claim |
+| Window switcher | Centered native popup lists mapped, non-hidden normal windows across workspaces; repeated next/previous IPC navigation selects a card, Enter/click focuses it, and Escape cancels |
 
 ## StatusNotifier host
 
@@ -261,6 +263,12 @@ Niri implementation uses its documented native socket protocol; no `niri msg`
 helper process runs in the event or input path. Exact new app-side panel and
 identify titles must be included in smplOS compositor rules when their source
 is qualified.
+
+The window switcher consumes typed window handles from `smpl-shell`. Focus
+requests stay compositor-owned for Hyprland, Niri and X11; the Slint UI never
+runs `hyprctl` or another compositor helper. The resident command contract is
+`bar-ctl popup window-switcher [next|prev]` (a bare command advances), and the
+popup title is `smpl-bar:window-switcher`.
 
 ## Remaining qualification work
 

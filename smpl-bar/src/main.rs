@@ -16,9 +16,9 @@ use smpl_shell::config::{
     self, BarConfigFile, ClockDateFormat, ClockFormat, ConfigPaths, Module, PanelEdge, PanelMode,
     WorkspaceStyle,
 };
-use smpl_shell::ipc::{self, Popup, Request, Response, Server};
+use smpl_shell::ipc::{self, Popup, PopupDirection, Request, Response, Server};
 use smpl_shell::launch;
-use smpl_shell::monitor::{CompositorKind, CompositorState};
+use smpl_shell::monitor::{CompositorKind, CompositorState, Window};
 use smpl_shell::telemetry::Telemetry;
 use sni::{SniAction, SniHandle, SniSnapshot, TrayIcon};
 use std::cell::{Cell, RefCell};
@@ -673,7 +673,7 @@ fn handle_request(
             popups.borrow_mut().close_all();
             Response::ok(None)
         }
-        Request::Popup { name } => {
+        Request::Popup { name, direction } => {
             match name {
                 Popup::QuickSettings => {
                     if popups
@@ -699,6 +699,17 @@ fn handle_request(
                     if let Err(error) =
                         apply_keypad_sheet(&sheet, state, popups, compositor, telemetry)
                     {
+                        return Response::error(error);
+                    }
+                }
+                Popup::WindowSwitcher => {
+                    if let Err(error) = open_window_switcher(
+                        direction.unwrap_or(PopupDirection::Next),
+                        state,
+                        popups,
+                        compositor,
+                        telemetry,
+                    ) {
                         return Response::error(error);
                     }
                 }
@@ -1290,6 +1301,36 @@ fn show_popup_at_anchor(
     (width, height)
 }
 
+fn show_popup_centered(
+    window: &slint::Window,
+    title: &str,
+    state: &Rc<RefCell<UiState>>,
+    compositor: &Rc<CompositorHandle>,
+    width: f64,
+    height: f64,
+) -> (f64, f64) {
+    let state = state.borrow();
+    let (width, height) = fit_popup_to_monitor(&state.compositor, width, height);
+    size_popup_after_show(window, width, height);
+    if let Some(monitor) = popup_monitor(&state.compositor) {
+        let scale = monitor.scale.max(0.5);
+        let logical_width = monitor.width as f64 / scale;
+        let logical_height = monitor.height as f64 / scale;
+        let x = monitor.x + ((logical_width - width) / 2.0).round() as i32;
+        let y = monitor.y + ((logical_height - height) / 2.0).round() as i32;
+        set_window_position(window, x, y);
+        compositor.send(Action::PlacePopup {
+            title: title.to_owned(),
+            monitor: monitor.connector.clone(),
+            x,
+            y,
+            width: width.round() as u32,
+            height: height.round() as u32,
+        });
+    }
+    (width, height)
+}
+
 fn update_clock(bar: &BarWindow, config: &BarConfigFile) {
     let now = Local::now();
     let time_format = if config.clock_24h {
@@ -1336,6 +1377,9 @@ fn apply_popup_theme(windows: &PopupWindows, palette: &ThemePalette) {
     }
     if let Some(window) = &windows.tray_menu {
         apply_theme_values(&window.global::<Theme>(), palette);
+    }
+    if let Some(window) = &windows.window_switcher {
+        apply_theme_values(&window.ui.global::<Theme>(), palette);
     }
 }
 
@@ -1543,6 +1587,156 @@ fn open_quick_settings(
             ),
         ],
     );
+}
+
+fn open_window_switcher(
+    direction: PopupDirection,
+    state: &Rc<RefCell<UiState>>,
+    popups: &Rc<RefCell<PopupWindows>>,
+    compositor: &Rc<CompositorHandle>,
+    telemetry: &Rc<Telemetry>,
+) -> Result<(), String> {
+    if popups
+        .borrow()
+        .window_switcher
+        .as_ref()
+        .is_some_and(|popup| popup.ui.window().is_visible())
+    {
+        {
+            let mut popups = popups.borrow_mut();
+            let popup = popups
+                .window_switcher
+                .as_mut()
+                .expect("visible switcher is retained");
+            popup.navigate(direction);
+            refresh_window_switcher(popup);
+        }
+        return Ok(());
+    }
+
+    let windows = state.borrow().compositor.windows.clone();
+    if windows.is_empty() {
+        return Err("no normal mapped windows are available".to_owned());
+    }
+    let selected = initial_window_switcher_index(&windows, direction);
+    let started = Instant::now();
+    popups.borrow_mut().close_all();
+    let ui = WindowSwitcherWindow::new().expect("Slint window construction");
+    bind_window_switcher(&ui, popups, compositor);
+    apply_theme_values(&ui.global::<Theme>(), &state.borrow().popup_theme);
+    let popup = WindowSwitcherPopup {
+        ui,
+        windows,
+        selected,
+    };
+    refresh_window_switcher(&popup);
+    install_render_telemetry(popup.ui.window(), telemetry, Some(started));
+    let _ = popup.ui.show();
+    show_popup_centered(
+        popup.ui.window(),
+        "smpl-bar:window-switcher",
+        state,
+        compositor,
+        760.0,
+        182.0,
+    );
+    popup
+        .ui
+        .window()
+        .with_winit_window(|window: &i_slint_backend_winit::winit::window::Window| {
+            window.focus_window()
+        });
+    popups.borrow_mut().window_switcher = Some(popup);
+    telemetry.emit(
+        "popup_open_requested",
+        [
+            ("popup", serde_json::json!("window-switcher")),
+            (
+                "windows",
+                serde_json::json!(popups
+                    .borrow()
+                    .window_switcher
+                    .as_ref()
+                    .map_or(0, |popup| popup.windows.len())),
+            ),
+        ],
+    );
+    Ok(())
+}
+
+fn initial_window_switcher_index(windows: &[Window], direction: PopupDirection) -> usize {
+    if windows.len() < 2 {
+        return 0;
+    }
+    let focused = windows.iter().position(|window| window.focused);
+    match (focused, direction) {
+        (Some(index), PopupDirection::Next) => (index + 1) % windows.len(),
+        (Some(0), PopupDirection::Prev) => windows.len() - 1,
+        (Some(index), PopupDirection::Prev) => index - 1,
+        (None, PopupDirection::Prev) => windows.len() - 1,
+        (None, PopupDirection::Next) => 0,
+    }
+}
+
+fn refresh_window_switcher(popup: &WindowSwitcherPopup) {
+    let items = popup
+        .windows
+        .iter()
+        .enumerate()
+        .map(|(index, window)| WindowSwitcherItemUi {
+            app: window.app.clone().into(),
+            title: window.title.clone().into(),
+            workspace: if window.workspace > 0 {
+                format!("WS {}", window.workspace)
+            } else {
+                String::new()
+            }
+            .into(),
+            selected: index == popup.selected,
+        })
+        .collect::<Vec<_>>();
+    popup
+        .ui
+        .set_items(ModelRc::new(VecModel::from_slice(&items)));
+    popup.ui.set_selected_index(popup.selected as i32);
+}
+
+fn bind_window_switcher(
+    ui: &WindowSwitcherWindow,
+    popups: &Rc<RefCell<PopupWindows>>,
+    compositor: &Rc<CompositorHandle>,
+) {
+    let close = popups.clone();
+    ui.on_close(move || close.borrow_mut().close_all());
+    let navigate = popups.clone();
+    ui.on_navigate(move |delta| {
+        let mut popups = navigate.borrow_mut();
+        let Some(popup) = popups.window_switcher.as_mut() else {
+            return;
+        };
+        popup.navigate(if delta < 0 {
+            PopupDirection::Prev
+        } else {
+            PopupDirection::Next
+        });
+        refresh_window_switcher(popup);
+    });
+    let choose = popups.clone();
+    let focus = compositor.clone();
+    ui.on_choose(move |index| {
+        let handle = {
+            let popups = choose.borrow();
+            popups
+                .window_switcher
+                .as_ref()
+                .and_then(|popup| popup.windows.get(index.max(0) as usize))
+                .map(|window| window.handle.clone())
+        };
+        if let Some(handle) = handle {
+            choose.borrow_mut().close_all();
+            focus.send(Action::FocusWindow(handle));
+        }
+    });
 }
 
 fn quick_toggle_command(name: &str) -> Option<&'static str> {
@@ -2314,6 +2508,7 @@ struct PopupWindows {
     keypad: Option<KeypadCheatsheetWindow>,
     identify: Vec<IdentifyWindow>,
     tray_menu: Option<TrayMenuWindow>,
+    window_switcher: Option<WindowSwitcherPopup>,
 }
 
 impl PopupWindows {
@@ -2336,8 +2531,35 @@ impl PopupWindows {
         if let Some(window) = &self.tray_menu {
             let _ = window.hide();
         }
+        if let Some(window) = &self.window_switcher {
+            let _ = window.ui.hide();
+        }
         let marker = ipc_runtime().join("smplos/native-popup.active");
         let _ = std::fs::remove_file(marker);
+    }
+}
+
+struct WindowSwitcherPopup {
+    ui: WindowSwitcherWindow,
+    windows: Vec<Window>,
+    selected: usize,
+}
+
+impl WindowSwitcherPopup {
+    fn navigate(&mut self, direction: PopupDirection) {
+        if self.windows.is_empty() {
+            return;
+        }
+        self.selected = match direction {
+            PopupDirection::Next => (self.selected + 1) % self.windows.len(),
+            PopupDirection::Prev => {
+                if self.selected == 0 {
+                    self.windows.len() - 1
+                } else {
+                    self.selected - 1
+                }
+            }
+        };
     }
 }
 
@@ -2658,10 +2880,15 @@ impl Arguments {
             }
             Some("quick-settings") => Some(Request::Popup {
                 name: Popup::QuickSettings,
+                direction: None,
             }),
-            Some("usb") => Some(Request::Popup { name: Popup::Usb }),
+            Some("usb") => Some(Request::Popup {
+                name: Popup::Usb,
+                direction: None,
+            }),
             Some("workspace-overview") => Some(Request::Popup {
                 name: Popup::WorkspaceOverview,
+                direction: None,
             }),
             Some("popup") => {
                 let name = joined.get(1).ok_or_else(|| {
@@ -2678,6 +2905,7 @@ impl Arguments {
                     "usb" => Popup::Usb,
                     "workspace-overview" => Popup::WorkspaceOverview,
                     "keypad-cheatsheet" => Popup::KeypadCheatsheet,
+                    "window-switcher" => Popup::WindowSwitcher,
                     _ => {
                         return Err(io::Error::new(
                             io::ErrorKind::InvalidInput,
@@ -2685,7 +2913,27 @@ impl Arguments {
                         ));
                     }
                 };
-                Some(Request::Popup { name: popup })
+                let direction = match joined.get(2).copied() {
+                    None => None,
+                    Some("next") => Some(PopupDirection::Next),
+                    Some("prev") => Some(PopupDirection::Prev),
+                    Some(value) => {
+                        return Err(io::Error::new(
+                            io::ErrorKind::InvalidInput,
+                            format!("invalid popup direction {value}"),
+                        ));
+                    }
+                };
+                if direction.is_some() && popup != Popup::WindowSwitcher {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        "popup direction is only valid for window-switcher",
+                    ));
+                }
+                Some(Request::Popup {
+                    name: popup,
+                    direction,
+                })
             }
             Some(value) => {
                 return Err(io::Error::new(
@@ -2836,8 +3084,29 @@ mod tests {
         let arguments = Arguments::parse(["popup", "usb"].into_iter().map(str::to_owned)).unwrap();
         assert_eq!(
             arguments.control_request,
-            Some(Request::Popup { name: Popup::Usb })
+            Some(Request::Popup {
+                name: Popup::Usb,
+                direction: None,
+            })
         );
+        for direction in [
+            (None, PopupDirection::Next),
+            (Some("next"), PopupDirection::Next),
+            (Some("prev"), PopupDirection::Prev),
+        ] {
+            let mut arguments = vec!["popup", "window-switcher"];
+            if let Some(value) = direction.0 {
+                arguments.push(value);
+            }
+            let parsed = Arguments::parse(arguments.into_iter().map(str::to_owned)).unwrap();
+            assert_eq!(
+                parsed.control_request,
+                Some(Request::Popup {
+                    name: Popup::WindowSwitcher,
+                    direction: direction.0.map(|_| direction.1),
+                })
+            );
+        }
         let arguments =
             Arguments::parse(["set-keypad-present", "yes"].into_iter().map(str::to_owned)).unwrap();
         assert_eq!(
@@ -2859,6 +3128,7 @@ mod tests {
         ] {
             assert_eq!(quick_toggle_command(name), Some(command));
         }
+
         assert_eq!(quick_toggle_command("vpn"), None);
         assert_eq!(volume_set_command("37"), ["volume-ctl", "set", "37"]);
         assert_eq!(
@@ -2867,6 +3137,37 @@ mod tests {
         );
         assert_eq!(SETTINGS_COMMAND, ["smplos-settings"]);
         assert_eq!(LOGOUT_COMMAND, ["smplos-session-logout", "--confirmed"]);
+    }
+
+    #[test]
+    fn window_switcher_cycles_both_directions_and_starts_after_focus() {
+        let windows = vec![
+            Window {
+                focused: true,
+                ..Window::default()
+            },
+            Window::default(),
+            Window::default(),
+        ];
+        assert_eq!(
+            initial_window_switcher_index(&windows, PopupDirection::Next),
+            1
+        );
+        assert_eq!(
+            initial_window_switcher_index(&windows, PopupDirection::Prev),
+            2
+        );
+        let mut popup = WindowSwitcherPopup {
+            ui: WindowSwitcherWindow::new().unwrap(),
+            windows,
+            selected: 1,
+        };
+        popup.navigate(PopupDirection::Next);
+        assert_eq!(popup.selected, 2);
+        popup.navigate(PopupDirection::Next);
+        assert_eq!(popup.selected, 0);
+        popup.navigate(PopupDirection::Prev);
+        assert_eq!(popup.selected, 2);
     }
 
     fn verify_escape_closes_quick_settings_without_closing_persistent_panel() {
@@ -3118,6 +3419,40 @@ mod tests {
         renderer_bounds_quick_settings_and_scrolls_short_viewports();
         verify_workspace_position_and_clock_settings();
         verify_escape_closes_quick_settings_without_closing_persistent_panel();
+        verify_window_switcher_keyboard_contract();
+    }
+
+    fn verify_window_switcher_keyboard_contract() {
+        let switcher = WindowSwitcherWindow::new().unwrap();
+        let closes = Rc::new(Cell::new(0));
+        let chooses = Rc::new(Cell::new(-1));
+        let navigations = Rc::new(RefCell::new(Vec::<i32>::new()));
+        let closes_for_callback = closes.clone();
+        let chooses_for_callback = chooses.clone();
+        let navigations_for_callback = navigations.clone();
+        switcher.on_close(move || closes_for_callback.set(closes_for_callback.get() + 1));
+        switcher.on_choose(move |index| chooses_for_callback.set(index));
+        switcher.on_navigate(move |delta| navigations_for_callback.borrow_mut().push(delta));
+        switcher.set_selected_index(1);
+        switcher.show().unwrap();
+        switcher
+            .window()
+            .dispatch_event(slint::platform::WindowEvent::KeyPressed {
+                text: slint::platform::Key::RightArrow.into(),
+            });
+        switcher
+            .window()
+            .dispatch_event(slint::platform::WindowEvent::KeyPressed {
+                text: slint::platform::Key::Return.into(),
+            });
+        switcher
+            .window()
+            .dispatch_event(slint::platform::WindowEvent::KeyPressed {
+                text: slint::platform::Key::Escape.into(),
+            });
+        assert_eq!(&*navigations.borrow(), &[1]);
+        assert_eq!(chooses.get(), 1);
+        assert_eq!(closes.get(), 1);
     }
 
     fn renderer_bounds_quick_settings_and_scrolls_short_viewports() {

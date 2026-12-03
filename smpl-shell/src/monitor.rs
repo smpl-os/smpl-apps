@@ -65,11 +65,36 @@ pub struct KeyboardState {
     pub xkb_variant: String,
 }
 
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(tag = "compositor", content = "id", rename_all = "kebab-case")]
+pub enum WindowHandle {
+    Hyprland(String),
+    Niri(u64),
+    X11(u32),
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
+pub struct Window {
+    pub handle: WindowHandle,
+    pub app: String,
+    pub title: String,
+    pub workspace: i32,
+    pub focused: bool,
+}
+
+impl Default for WindowHandle {
+    fn default() -> Self {
+        Self::Hyprland(String::new())
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct CompositorState {
     pub kind: CompositorKind,
     pub monitors: Vec<Monitor>,
     pub workspaces: Vec<Workspace>,
+    #[serde(default)]
+    pub windows: Vec<Window>,
     pub policy_primary: String,
     pub focused_workspace: i32,
     pub focused_monitor: String,
@@ -85,6 +110,7 @@ impl Default for CompositorState {
             kind: CompositorKind::Unavailable,
             monitors: Vec::new(),
             workspaces: Vec::new(),
+            windows: Vec::new(),
             policy_primary: String::new(),
             focused_workspace: 1,
             focused_monitor: String::new(),
@@ -191,6 +217,32 @@ pub fn layout_code(layout: &str) -> String {
         }
     };
     code.to_owned()
+}
+
+#[cfg(test)]
+mod window_tests {
+    use super::{Window, WindowHandle};
+
+    #[test]
+    fn window_handles_preserve_backend_types_when_serialized() {
+        let windows = [
+            WindowHandle::Hyprland("0x123".to_owned()),
+            WindowHandle::Niri(42),
+            WindowHandle::X11(7),
+        ];
+        for handle in windows {
+            let window = Window {
+                handle,
+                app: "smplOS".to_owned(),
+                title: "App".to_owned(),
+                workspace: 2,
+                focused: false,
+            };
+            let json = serde_json::to_string(&window).unwrap();
+            let decoded: Window = serde_json::from_str(&json).unwrap();
+            assert_eq!(decoded, window);
+        }
+    }
 }
 
 #[cfg(test)]

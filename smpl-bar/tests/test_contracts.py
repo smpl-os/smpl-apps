@@ -364,6 +364,28 @@ class SmplBarContracts(unittest.TestCase):
         self.assertIn("set_floating", compositor)
         self.assertIn("active_window_is_popup", (ROOT / "smpl-shell/src/monitor.rs").read_text())
 
+    def test_window_switcher_uses_shared_backend_model_and_resident_ipc(self):
+        ui = (BAR / "ui/main.slint").read_text()
+        source = (BAR / "src/main.rs").read_text()
+        compositor = (ROOT / "smpl-shell/src/compositor.rs").read_text()
+        monitor = (ROOT / "smpl-shell/src/monitor.rs").read_text()
+        ipc = (ROOT / "smpl-shell/src/ipc.rs").read_text()
+
+        self.assertIn("component WindowSwitcherWindow", ui)
+        self.assertIn('title: "smpl-bar:window-switcher"', ui)
+        self.assertIn("event.text == Key.Escape", ui)
+        self.assertIn("event.text == Key.Return", ui)
+        self.assertIn("pub struct Window", monitor)
+        self.assertIn("pub enum WindowHandle", monitor)
+        self.assertIn("pub windows: Vec<Window>", monitor)
+        self.assertIn("Action::FocusWindow", compositor)
+        self.assertIn("FocusWindow", compositor)
+        self.assertIn("_NET_ACTIVE_WINDOW", compositor)
+        self.assertIn("popup window-switcher", (BAR / "README.md").read_text())
+        self.assertIn('"window-switcher"', source)
+        self.assertIn("PopupDirection", ipc)
+        self.assertNotIn("hyprctl", source)
+
     def test_quick_settings_escape_closes_popup_but_not_persistent_panel(self):
         ui = (BAR / "ui/main.slint").read_text()
         source = (BAR / "src/main.rs").read_text()

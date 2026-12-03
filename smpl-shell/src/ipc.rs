@@ -15,10 +15,18 @@ pub enum Request {
     Toggle,
     Apply,
     ClosePopups,
-    Popup { name: Popup },
+    Popup {
+        name: Popup,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        direction: Option<PopupDirection>,
+    },
     Identify,
-    SetKeypadPresent { present: bool },
-    KeypadSheet { sheet: serde_json::Value },
+    SetKeypadPresent {
+        present: bool,
+    },
+    KeypadSheet {
+        sheet: serde_json::Value,
+    },
     TelemetrySample,
     Status,
     Quit,
@@ -31,6 +39,14 @@ pub enum Popup {
     Usb,
     WorkspaceOverview,
     KeypadCheatsheet,
+    WindowSwitcher,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PopupDirection {
+    Next,
+    Prev,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -227,14 +243,48 @@ mod tests {
         let fixture = tempfile::tempdir().unwrap();
         let path = fixture.path().join("bar.sock");
         let server = Server::bind(&path).unwrap();
-        let client = thread::spawn(move || send(&path, &Request::Popup { name: Popup::Usb }));
+        let client = thread::spawn(move || {
+            send(
+                &path,
+                &Request::Popup {
+                    name: Popup::Usb,
+                    direction: None,
+                },
+            )
+        });
         std::thread::sleep(Duration::from_millis(10));
         let mut requests = server.drain();
         assert_eq!(requests.len(), 1);
         let (request, mut stream) = requests.pop().unwrap();
-        assert_eq!(request, Request::Popup { name: Popup::Usb });
+        assert_eq!(
+            request,
+            Request::Popup {
+                name: Popup::Usb,
+                direction: None,
+            }
+        );
         write_response(&mut stream, &Response::ok(None)).unwrap();
         assert!(client.join().unwrap().unwrap().ok);
+    }
+
+    #[test]
+    fn window_switcher_direction_is_an_optional_wire_field() {
+        let bare: Request =
+            serde_json::from_str(r#"{"command":"popup","name":"window-switcher"}"#).unwrap();
+        assert_eq!(
+            bare,
+            Request::Popup {
+                name: Popup::WindowSwitcher,
+                direction: None,
+            }
+        );
+        let reverse = Request::Popup {
+            name: Popup::WindowSwitcher,
+            direction: Some(PopupDirection::Prev),
+        };
+        let json = serde_json::to_string(&reverse).unwrap();
+        assert!(json.contains(r#""direction":"prev""#));
+        assert_eq!(serde_json::from_str::<Request>(&json).unwrap(), reverse);
     }
 
     #[test]

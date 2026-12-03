@@ -1,7 +1,8 @@
 use crate::config::{BarConfigFile, PanelEdge, PanelMode};
 use crate::launch;
 use crate::monitor::{
-    layout_code, CompositorKind, CompositorState, KeyboardState, Monitor, Workspace,
+    layout_code, CompositorKind, CompositorState, KeyboardState, Monitor, Window, WindowHandle,
+    Workspace,
 };
 use crate::telemetry::Telemetry;
 use serde::Deserialize;
@@ -28,6 +29,7 @@ struct WindowPlacement {
 pub enum Action {
     SelectWorkspace(i32),
     FocusMonitor(String),
+    FocusWindow(WindowHandle),
     NextKeyboardLayout,
     PlacePanel {
         monitor: String,
@@ -71,6 +73,7 @@ fn is_native_popup(app_id: Option<&str>, title: Option<&str>) -> bool {
                     | "smpl-bar:workspace-overview"
                     | "smpl-bar:keypad-cheatsheet"
                     | "smpl-bar:tray-menu"
+                    | "smpl-bar:window-switcher"
             )
         })
 }
@@ -102,6 +105,10 @@ fn shell_and_popup_focus_do_not_replace_the_real_window_title() {
     assert!(!is_native_popup(
         Some("smpl-bar"),
         Some("smpl-bar:panel-bottom-pinned")
+    ));
+    assert!(is_native_popup(
+        Some("smpl-bar"),
+        Some("smpl-bar:window-switcher")
     ));
 }
 
@@ -449,6 +456,12 @@ impl HyprlandWorker {
             Action::FocusMonitor(connector) => {
                 self.dispatch(format!("hl.dsp.focus({{monitor='{connector}'}})"))
             }
+            Action::FocusWindow(WindowHandle::Hyprland(address)) => self.dispatch(format!(
+                "hl.dsp.focus({{window=hl.get_window('address:{address}')}})"
+            )),
+            Action::FocusWindow(_) => Err(WorkerError::Message(
+                "Hyprland received a non-Hyprland window handle".to_owned(),
+            )),
             Action::NextKeyboardLayout => self.switch_keyboard_layout(),
             Action::PlacePanel {
                 monitor,
@@ -546,6 +559,7 @@ impl HyprlandWorker {
         let raw_monitors: Vec<HyprMonitor> = self.json("j/monitors")?;
         let raw_workspaces: Vec<HyprWorkspace> = self.json("j/workspaces")?;
         let active: Option<HyprWindow> = self.json("j/activewindow").ok();
+        let clients: Vec<HyprWindow> = self.json("j/clients")?;
         let devices: HyprDevices = self.json("j/devices")?;
         let layouts: Option<HyprOption> = self.json("j/getoption input:kb_layout").ok();
         let variants: Option<HyprOption> = self.json("j/getoption input:kb_variant").ok();
@@ -625,10 +639,15 @@ impl HyprlandWorker {
         let active_window_is_popup = active.as_ref().is_some_and(|window| {
             is_native_popup(window.class.as_deref(), window.title.as_deref())
         });
+        let windows = hyprland_windows(
+            clients,
+            active.as_ref().and_then(|window| window.address.as_deref()),
+        );
         Ok(CompositorState {
             kind: CompositorKind::Hyprland,
             monitors,
             workspaces,
+            windows,
             policy_primary: policy_primary(),
             focused_workspace: active_workspace,
             focused_monitor: active_monitor,
@@ -967,6 +986,12 @@ impl NiriWorker {
             Action::FocusMonitor(output) => self.request(serde_json::json!({
                 "Action": {"FocusMonitor": {"output": output}}
             })),
+            Action::FocusWindow(WindowHandle::Niri(id)) => self.request(serde_json::json!({
+                "Action": {"FocusWindow": {"id": id}}
+            })),
+            Action::FocusWindow(_) => Err(WorkerError::Message(
+                "Niri received a non-Niri window handle".to_owned(),
+            )),
             Action::NextKeyboardLayout => self.request(serde_json::json!({
                 "Action": {"SwitchLayout": {"layout": "Next"}}
             })),
@@ -1289,6 +1314,30 @@ impl NiriLiveState {
             .is_some_and(|window| {
                 is_native_popup(window.app_id.as_deref(), window.title.as_deref())
             });
+        let windows = self
+            .windows
+            .iter()
+            .filter(|window| !is_shell_surface(window.app_id.as_deref(), window.title.as_deref()))
+            .map(|window| {
+                let workspace = window
+                    .workspace_id
+                    .and_then(|id| self.workspaces.iter().find(|workspace| workspace.id == id))
+                    .map(|workspace| i32::from(workspace.idx))
+                    .unwrap_or(0);
+                Window {
+                    handle: WindowHandle::Niri(window.id),
+                    app: window.app_id.clone().unwrap_or_else(|| "Window".to_owned()),
+                    title: window
+                        .title
+                        .clone()
+                        .filter(|title| !title.trim().is_empty())
+                        .unwrap_or_else(|| "Untitled window".to_owned()),
+                    workspace,
+                    focused: window.is_focused,
+                }
+            })
+            .collect::<Vec<_>>();
+        let windows = focused_windows_first(windows);
         let monitors = outputs
             .into_iter()
             .filter_map(|output| {
@@ -1341,6 +1390,7 @@ impl NiriLiveState {
             kind: CompositorKind::Niri,
             monitors,
             workspaces,
+            windows,
             policy_primary: policy_primary(),
             focused_workspace: focused_workspace
                 .map(|workspace| i32::from(workspace.idx))
@@ -1433,6 +1483,9 @@ impl X11Worker {
                                 let _ = connection.select_workspace(workspace);
                             }
                             Ok(Action::FocusMonitor(_)) => {}
+                            Ok(Action::FocusWindow(handle)) => {
+                                let _ = connection.focus_window(handle);
+                            }
                             Ok(Action::NextKeyboardLayout) => {
                                 let _ = launch::command("xkb-switch").arg("-n").status();
                             }
@@ -1497,11 +1550,16 @@ impl X11Context {
         let current_atom = self.atom(b"_NET_CURRENT_DESKTOP")?;
         let count_atom = self.atom(b"_NET_NUMBER_OF_DESKTOPS")?;
         let clients_atom = self.atom(b"_NET_CLIENT_LIST")?;
+        let stacking_atom = self.atom(b"_NET_CLIENT_LIST_STACKING")?;
         let active_atom = self.atom(b"_NET_ACTIVE_WINDOW")?;
         let name_atom = self.atom(b"_NET_WM_NAME")?;
         let wm_name_atom = self.atom(b"WM_NAME")?;
         let class_atom = self.atom(b"WM_CLASS")?;
         let desktop_atom = self.atom(b"_NET_WM_DESKTOP")?;
+        let state_atom = self.atom(b"_NET_WM_STATE")?;
+        let hidden_atom = self.atom(b"_NET_WM_STATE_HIDDEN")?;
+        let type_atom = self.atom(b"_NET_WM_WINDOW_TYPE")?;
+        let normal_type_atom = self.atom(b"_NET_WM_WINDOW_TYPE_NORMAL")?;
         let utf8_atom = self.atom(b"UTF8_STRING")?;
         let screen = self
             .connection
@@ -1516,11 +1574,37 @@ impl X11Context {
             .unwrap_or(1)
             .max(1) as usize;
         let clients_property = self.property(self.root, clients_atom)?;
-        let clients = u32_list(&clients_property);
+        let stacking_property = self.property(self.root, stacking_atom)?;
+        let client_order = if stacking_property.is_empty() {
+            &clients_property
+        } else {
+            &stacking_property
+        };
+        let mut clients = u32_list(client_order).collect::<Vec<_>>();
+        clients.reverse();
         let active_window = u32_property(&self.property(self.root, active_atom)?).unwrap_or(0);
+        let mut windows = clients
+            .iter()
+            .filter_map(|client| {
+                self.switchable_window(
+                    *client,
+                    active_window,
+                    name_atom,
+                    wm_name_atom,
+                    class_atom,
+                    desktop_atom,
+                    state_atom,
+                    hidden_atom,
+                    type_atom,
+                    normal_type_atom,
+                    utf8_atom,
+                )
+            })
+            .collect::<Vec<_>>();
+        windows = focused_windows_first(windows);
         let mut occupied = HashSet::new();
-        for client in clients {
-            if let Ok(value) = self.property(client, desktop_atom) {
+        for client in &clients {
+            if let Ok(value) = self.property(*client, desktop_atom) {
                 if let Some(desktop) = u32_property(&value) {
                     occupied.insert((desktop as i32) + 1);
                 }
@@ -1570,6 +1654,7 @@ impl X11Context {
                 active_workspace: current,
             }],
             workspaces,
+            windows,
             policy_primary: String::new(),
             focused_workspace: current,
             focused_monitor: "X11".to_owned(),
@@ -1605,6 +1690,111 @@ impl X11Context {
         )?;
         self.connection.flush()?;
         Ok(())
+    }
+
+    fn focus_window(&self, handle: WindowHandle) -> Result<(), WorkerError> {
+        use x11rb::connection::Connection;
+        use x11rb::protocol::xproto::{
+            ClientMessageData, ClientMessageEvent, ConnectionExt, EventMask,
+        };
+
+        let WindowHandle::X11(window) = handle else {
+            return Err(WorkerError::Message(
+                "X11 received a non-X11 window handle".to_owned(),
+            ));
+        };
+        let desktop_atom = self.atom(b"_NET_WM_DESKTOP")?;
+        if let Ok(value) = self.property(window, desktop_atom) {
+            if let Some(desktop) = u32_property(&value).filter(|desktop| *desktop != 0xffff_ffff) {
+                self.select_workspace(desktop as i32 + 1)?;
+            }
+        }
+        let atom = self.atom(b"_NET_ACTIVE_WINDOW")?;
+        let event =
+            ClientMessageEvent::new(32, window, atom, ClientMessageData::from([2, 0, 0, 0, 0]));
+        self.connection.send_event(
+            false,
+            self.root,
+            EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY,
+            event,
+        )?;
+        self.connection.flush()?;
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn switchable_window(
+        &self,
+        window: u32,
+        active_window: u32,
+        name_atom: u32,
+        wm_name_atom: u32,
+        class_atom: u32,
+        desktop_atom: u32,
+        state_atom: u32,
+        hidden_atom: u32,
+        type_atom: u32,
+        normal_type_atom: u32,
+        utf8_atom: u32,
+    ) -> Option<Window> {
+        use x11rb::protocol::xproto::{ConnectionExt, MapState};
+
+        let attributes = self
+            .connection
+            .get_window_attributes(window)
+            .ok()?
+            .reply()
+            .ok()?;
+        if attributes.map_state != MapState::VIEWABLE {
+            return None;
+        }
+        let window_types = self.property(window, type_atom).ok()?;
+        let window_types = u32_list(&window_types).collect::<Vec<_>>();
+        if !window_types.is_empty() && !window_types.contains(&normal_type_atom) {
+            return None;
+        }
+        let states = self.property(window, state_atom).unwrap_or_default();
+        if u32_list(&states).any(|state| state == hidden_atom) {
+            return None;
+        }
+
+        let name = self
+            .connection
+            .get_property(false, window, name_atom, utf8_atom, 0, 4096)
+            .ok()?
+            .reply()
+            .ok()?
+            .value;
+        let title = if name.is_empty() {
+            String::from_utf8_lossy(&self.property(window, wm_name_atom).ok()?).into_owned()
+        } else {
+            String::from_utf8_lossy(&name).into_owned()
+        };
+        let app = String::from_utf8_lossy(&self.property(window, class_atom).ok()?)
+            .split('\0')
+            .rfind(|part| !part.is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| "Window".to_owned());
+        if is_shell_surface(Some(&app), Some(&title)) {
+            return None;
+        }
+        let workspace = self
+            .property(window, desktop_atom)
+            .ok()
+            .and_then(|value| u32_property(&value))
+            .filter(|desktop| *desktop != 0xffff_ffff)
+            .map_or(0, |desktop| desktop as i32 + 1);
+        Some(Window {
+            handle: WindowHandle::X11(window),
+            app,
+            title: if title.trim().is_empty() {
+                "Untitled window".to_owned()
+            } else {
+                title
+            },
+            workspace,
+            focused: window == active_window,
+        })
     }
 }
 
@@ -1648,10 +1838,66 @@ struct HyprWorkspaceRef {
 
 #[derive(Debug, Deserialize)]
 struct HyprWindow {
+    #[serde(default)]
+    address: Option<String>,
     title: Option<String>,
     class: Option<String>,
+    #[serde(rename = "focusHistoryID", default)]
+    focus_history_id: u64,
+    #[serde(default = "default_true")]
+    mapped: bool,
+    #[serde(default)]
+    hidden: bool,
     monitor: i64,
     workspace: Option<HyprWorkspaceRef>,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn hyprland_windows(clients: Vec<HyprWindow>, active_address: Option<&str>) -> Vec<Window> {
+    let mut clients = clients
+        .into_iter()
+        .filter(|window| {
+            window.mapped
+                && !window.hidden
+                && window.address.is_some()
+                && !is_shell_surface(window.class.as_deref(), window.title.as_deref())
+        })
+        .map(|window| {
+            let focused = active_address.is_some_and(|address| {
+                window
+                    .address
+                    .as_deref()
+                    .is_some_and(|value| value == address)
+            });
+            (
+                window.focus_history_id,
+                focused,
+                Window {
+                    handle: WindowHandle::Hyprland(window.address.unwrap_or_default()),
+                    app: window.class.unwrap_or_else(|| "Window".to_owned()),
+                    title: window
+                        .title
+                        .filter(|title| !title.trim().is_empty())
+                        .unwrap_or_else(|| "Untitled window".to_owned()),
+                    workspace: window.workspace.map(|workspace| workspace.id).unwrap_or(0),
+                    focused,
+                },
+            )
+        })
+        .collect::<Vec<_>>();
+    clients.sort_by_key(|(history, focused, _)| (!*focused, *history));
+    clients.into_iter().map(|(_, _, window)| window).collect()
+}
+
+fn focused_windows_first(mut windows: Vec<Window>) -> Vec<Window> {
+    if let Some(index) = windows.iter().position(|window| window.focused) {
+        let focused = windows.remove(index);
+        windows.insert(0, focused);
+    }
+    windows
 }
 
 #[derive(Debug, Deserialize)]
@@ -1883,6 +2129,28 @@ mod tests {
         let keyboard = preferred_keyboard(&devices.keyboards).unwrap();
         assert_eq!(keyboard.name, "usb-keyboard");
         assert_eq!(keyboard.active_layout_index, Some(1));
+    }
+
+    #[test]
+    fn hyprland_switcher_lists_only_mapped_normal_windows_in_mru_order() {
+        let windows: Vec<HyprWindow> = serde_json::from_str(
+            r#"[
+                {"address":"0xcurrent","title":"Editor","class":"code","monitor":1,"workspace":{"id":2},"focusHistoryID":0,"mapped":true,"hidden":false},
+                {"address":"0xhidden","title":"Secret","class":"app","monitor":1,"workspace":{"id":2},"focusHistoryID":1,"mapped":true,"hidden":true},
+                {"address":"0xunmapped","title":"Closed","class":"app","monitor":1,"workspace":{"id":2},"focusHistoryID":2,"mapped":false,"hidden":false},
+                {"address":"0xprevious","title":"Terminal","class":"Alacritty","monitor":1,"workspace":{"id":3},"focusHistoryID":3,"mapped":true,"hidden":false},
+                {"address":"0xpopup","title":"smpl-bar:window-switcher","class":"smpl-bar","monitor":1,"workspace":{"id":2},"focusHistoryID":4,"mapped":true,"hidden":false}
+            ]"#,
+        )
+        .unwrap();
+        let windows = hyprland_windows(windows, Some("0xcurrent"));
+
+        assert_eq!(windows.len(), 2);
+        assert!(matches!(windows[0].handle, WindowHandle::Hyprland(ref id) if id == "0xcurrent"));
+        assert_eq!(windows[0].workspace, 2);
+        assert!(windows[0].focused);
+        assert_eq!(windows[1].app, "Alacritty");
+        assert_eq!(windows[1].workspace, 3);
     }
 
     #[test]
