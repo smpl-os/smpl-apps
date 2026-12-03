@@ -1540,6 +1540,13 @@ export component WindowSwitcherWindow inherits Window {
             }
             return reject;
         }
+        key-released(event) => {
+            if event.text == Key.Alt {
+                root.choose(root.selected-index);
+                return accept;
+            }
+            return reject;
+        }
         Rectangle {
             x: 1px;
             y: 1px;

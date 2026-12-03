@@ -3451,13 +3451,13 @@ mod tests {
     fn verify_window_switcher_keyboard_contract() {
         let switcher = WindowSwitcherWindow::new().unwrap();
         let closes = Rc::new(Cell::new(0));
-        let chooses = Rc::new(Cell::new(-1));
+        let chooses = Rc::new(RefCell::new(Vec::<i32>::new()));
         let navigations = Rc::new(RefCell::new(Vec::<i32>::new()));
         let closes_for_callback = closes.clone();
         let chooses_for_callback = chooses.clone();
         let navigations_for_callback = navigations.clone();
         switcher.on_close(move || closes_for_callback.set(closes_for_callback.get() + 1));
-        switcher.on_choose(move |index| chooses_for_callback.set(index));
+        switcher.on_choose(move |index| chooses_for_callback.borrow_mut().push(index));
         switcher.on_navigate(move |delta| navigations_for_callback.borrow_mut().push(delta));
         switcher.set_selected_index(1);
         switcher.show().unwrap();
@@ -3476,8 +3476,13 @@ mod tests {
             .dispatch_event(slint::platform::WindowEvent::KeyPressed {
                 text: slint::platform::Key::Escape.into(),
             });
+        switcher
+            .window()
+            .dispatch_event(slint::platform::WindowEvent::KeyReleased {
+                text: slint::platform::Key::Alt.into(),
+            });
         assert_eq!(&*navigations.borrow(), &[1]);
-        assert_eq!(chooses.get(), 1);
+        assert_eq!(&*chooses.borrow(), &[1, 1]);
         assert_eq!(closes.get(), 1);
     }
 

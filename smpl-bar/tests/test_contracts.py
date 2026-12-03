@@ -387,6 +387,10 @@ class SmplBarContracts(unittest.TestCase):
         self.assertIn("Commit", ipc)
         self.assertIn("window-switcher [next|prev|commit]", (BAR / "README.md").read_text())
         self.assertIn("commit_window_switcher(", source)
+        switcher = ui[ui.index("component WindowSwitcherWindow"):ui.index("component UsbWindow")]
+        self.assertIn("key-released(event)", switcher)
+        self.assertIn("event.text == Key.Alt", switcher)
+        self.assertIn("WindowEvent::KeyReleased", source)
         self.assertNotIn("hyprctl", source)
 
     def test_quick_settings_escape_closes_popup_but_not_persistent_panel(self):
