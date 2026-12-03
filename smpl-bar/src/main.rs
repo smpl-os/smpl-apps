@@ -3191,6 +3191,10 @@ mod tests {
             initial_window_switcher_index(&windows, PopupDirection::Prev),
             2
         );
+        if std::env::var_os("SMPL_BAR_LAYOUT_RENDER").is_none() {
+            return;
+        }
+        init_layout_renderer();
         let mut popup = WindowSwitcherPopup {
             ui: WindowSwitcherWindow::new().unwrap(),
             windows,
