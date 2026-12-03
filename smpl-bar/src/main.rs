@@ -1758,7 +1758,15 @@ fn commit_window_switcher(
         return false;
     };
     popups.borrow_mut().close_all();
-    compositor.send(Action::FocusWindow(handle));
+    compositor.send(Action::FocusWindow(handle.clone()));
+    // Closing the chooser lets the compositor restore its previous focus asynchronously.
+    for delay in [60, 200] {
+        let compositor = compositor.clone();
+        let handle = handle.clone();
+        slint::Timer::single_shot(Duration::from_millis(delay), move || {
+            compositor.send(Action::FocusWindow(handle));
+        });
+    }
     true
 }
 

@@ -365,6 +365,13 @@ impl HyprlandWorker {
                     Ok(0) => break,
                     Ok(_) => {
                         let event = String::from_utf8_lossy(&buffer);
+                        if event.starts_with("movewindow") || event.starts_with("changefloatingmode")
+                        {
+                            // The bar may have been displaced externally; force re-placement.
+                            *panel_ack
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+                        }
                         if event_needs_snapshot(&event) {
                             match self.snapshot() {
                                 Ok(state) => {
@@ -408,9 +415,8 @@ impl HyprlandWorker {
         match actions.recv_timeout(Duration::from_millis(500)) {
             Ok(Action::Quit) => true,
             Ok(action) => {
-                if matches!(&action, Action::NextKeyboardLayout)
-                    && self.handle_action(action, panel_ack)
-                {
+                let layout = matches!(&action, Action::NextKeyboardLayout);
+                if self.handle_action(action, panel_ack) && layout {
                     if let Ok(state) = self.snapshot() {
                         publish(state_tx, state);
                     }
@@ -431,9 +437,8 @@ impl HyprlandWorker {
             match actions.try_recv() {
                 Ok(Action::Quit) => return true,
                 Ok(action) => {
-                    if matches!(&action, Action::NextKeyboardLayout)
-                        && self.handle_action(action, panel_ack)
-                    {
+                    let layout = matches!(&action, Action::NextKeyboardLayout);
+                    if self.handle_action(action, panel_ack) && layout {
                         if let Ok(state) = self.snapshot() {
                             publish(state_tx, state);
                         }
@@ -542,6 +547,11 @@ impl HyprlandWorker {
     fn json<T: for<'de> Deserialize<'de>>(&self, command: &str) -> Result<T, WorkerError> {
         let reply = self.request(command)?;
         Ok(serde_json::from_slice(&reply)?)
+    }
+
+    // Lua-configured Hyprland rejects legacy dispatcher syntax; hyprlang sessions need it.
+    fn dispatch_either(&self, lua: String, legacy: String) -> Result<(), WorkerError> {
+        self.dispatch(lua).or_else(|_| self.dispatch(legacy))
     }
 
     fn dispatch(&self, expression: String) -> Result<(), WorkerError> {
@@ -769,27 +779,27 @@ impl HyprlandWorker {
                     client.address
                 ))?;
             }
-            let reply = self.request(&format!(
-                "dispatch resizewindowpixel exact {} {},address:{}",
-                placement.width, placement.height, client.address
-            ))?;
-            if String::from_utf8_lossy(&reply).trim() != "ok" {
-                return Err(WorkerError::Message(format!(
-                    "Hyprland rejected native window resize: {}",
-                    String::from_utf8_lossy(&reply).trim()
-                )));
-            }
+            self.dispatch_either(
+                format!(
+                    "hl.dsp.window.resize({{x={},y={},window=hl.get_window('address:{}')}})",
+                    placement.width, placement.height, client.address
+                ),
+                format!(
+                    "resizewindowpixel exact {} {},address:{}",
+                    placement.width, placement.height, client.address
+                ),
+            )?;
         }
-        let reply = self.request(&format!(
-            "dispatch movewindowpixel exact {} {},address:{}",
-            placement.x, placement.y, client.address
-        ))?;
-        if String::from_utf8_lossy(&reply).trim() != "ok" {
-            return Err(WorkerError::Message(format!(
-                "Hyprland rejected native window placement: {}",
-                String::from_utf8_lossy(&reply).trim()
-            )));
-        }
+        self.dispatch_either(
+            format!(
+                "hl.dsp.window.move({{x={},y={},window=hl.get_window('address:{}')}})",
+                placement.x, placement.y, client.address
+            ),
+            format!(
+                "movewindowpixel exact {} {},address:{}",
+                placement.x, placement.y, client.address
+            ),
+        )?;
         if placement.focus_after_placement {
             self.dispatch(format!(
                 "hl.dsp.focus({{window=hl.get_window('address:{}')}})",
