@@ -1661,6 +1661,7 @@ fn open_window_switcher(
             window.focus_window()
         });
     popups.borrow_mut().window_switcher = Some(popup);
+    watch_window_switcher_alt(popups, compositor);
     telemetry.emit(
         "popup_open_requested",
         [
@@ -1676,6 +1677,89 @@ fn open_window_switcher(
         ],
     );
     Ok(())
+}
+
+/// The chooser can map after a quick Alt-Tab has already released Alt, so a
+/// missed key-release must not leave it open. The compositor reports the live
+/// modifier state as soon as keyboard focus enters the chooser.
+fn watch_window_switcher_alt(
+    popups: &Rc<RefCell<PopupWindows>>,
+    compositor: &Rc<CompositorHandle>,
+) {
+    use i_slint_backend_winit::winit::event::WindowEvent as WinitEvent;
+    use i_slint_backend_winit::EventResult;
+
+    let focused = Rc::new(Cell::new(false));
+    {
+        let popups_ref = popups.borrow();
+        let Some(popup) = popups_ref.window_switcher.as_ref() else {
+            return;
+        };
+        let popups = popups.clone();
+        let compositor = compositor.clone();
+        let focused = focused.clone();
+        popup
+            .ui
+            .window()
+            .on_winit_window_event(move |window, event| {
+                match event {
+                    WinitEvent::Focused(true) => focused.set(true),
+                    WinitEvent::Focused(false) => focused.set(false),
+                    WinitEvent::ModifiersChanged(modifiers)
+                        if focused.get() && !modifiers.state().alt_key() =>
+                    {
+                        let target = window as *const slint::Window;
+                        let popups = popups.clone();
+                        let compositor = compositor.clone();
+                        // Defer: the commit hides this window, which must not happen inside its own event filter.
+                        slint::Timer::single_shot(Duration::ZERO, move || {
+                            commit_current_window_switcher(&popups, &compositor, target);
+                        });
+                    }
+                    _ => {}
+                }
+                EventResult::Propagate
+            });
+    }
+    let target = popups
+        .borrow()
+        .window_switcher
+        .as_ref()
+        .map(|popup| popup.ui.window() as *const slint::Window);
+    let popups = popups.clone();
+    slint::Timer::single_shot(Duration::from_millis(750), move || {
+        if focused.get() {
+            return;
+        }
+        let stale = popups
+            .borrow()
+            .window_switcher
+            .as_ref()
+            .is_some_and(|popup| {
+                Some(popup.ui.window() as *const slint::Window) == target
+                    && popup.ui.window().is_visible()
+            });
+        // Without keyboard focus the chooser can never observe Alt being released.
+        if stale {
+            popups.borrow_mut().close_all();
+        }
+    });
+}
+
+fn commit_current_window_switcher(
+    popups: &Rc<RefCell<PopupWindows>>,
+    compositor: &Rc<CompositorHandle>,
+    target: *const slint::Window,
+) {
+    let selected = popups
+        .borrow()
+        .window_switcher
+        .as_ref()
+        .filter(|popup| std::ptr::eq(popup.ui.window(), target) && popup.ui.window().is_visible())
+        .map(|popup| popup.selected);
+    if let Some(index) = selected {
+        let _ = commit_window_switcher(popups, compositor, index);
+    }
 }
 
 fn initial_window_switcher_index(windows: &[Window], direction: PopupDirection) -> usize {
@@ -1739,7 +1823,14 @@ fn bind_window_switcher(
     let choose = popups.clone();
     let focus = compositor.clone();
     ui.on_choose(move |index| {
-        let _ = commit_window_switcher(&choose, &focus, index.max(0) as usize);
+        let visible = choose
+            .borrow()
+            .window_switcher
+            .as_ref()
+            .is_some_and(|popup| popup.ui.window().is_visible());
+        if visible {
+            let _ = commit_window_switcher(&choose, &focus, index.max(0) as usize);
+        }
     });
 }
 

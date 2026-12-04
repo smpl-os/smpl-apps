@@ -397,6 +397,22 @@ class SmplBarContracts(unittest.TestCase):
         self.assertIn("promote_window", compositor)
         self.assertNotIn("hyprctl", source)
 
+    def test_window_switcher_commits_when_alt_released_before_focus(self):
+        source = (BAR / "src/main.rs").read_text()
+        watcher = source[source.index("fn watch_window_switcher_alt("):source.index(
+            "fn initial_window_switcher_index("
+        )]
+        self.assertIn("watch_window_switcher_alt(popups, compositor);", source)
+        self.assertIn("on_winit_window_event", watcher)
+        self.assertIn("WinitEvent::ModifiersChanged", watcher)
+        self.assertIn("!modifiers.state().alt_key()", watcher)
+        self.assertIn("focused.get()", watcher)
+        self.assertIn("Duration::ZERO", watcher)
+        # A chooser that never gains focus cannot see Alt release and must not stick.
+        self.assertIn("Duration::from_millis(750)", watcher)
+        self.assertIn("close_all()", watcher)
+        self.assertIn("std::ptr::eq(popup.ui.window(), target)", watcher)
+
     def test_quick_settings_escape_closes_popup_but_not_persistent_panel(self):
         ui = (BAR / "ui/main.slint").read_text()
         source = (BAR / "src/main.rs").read_text()
