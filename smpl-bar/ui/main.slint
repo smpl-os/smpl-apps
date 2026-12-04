@@ -104,7 +104,7 @@ component IconButton inherits Rectangle {
     }
     touch := TouchArea {
         enabled: root.enabled;
-        mouse-cursor: root.enabled ? pointer : default;
+        mouse-cursor: default;
         clicked => { root.clicked(); }
         pointer-event(event) => {
             if (event.button == PointerEventButton.right && event.kind == PointerEventKind.down) {
@@ -136,7 +136,7 @@ component StartButton inherits Rectangle {
         colorize: Theme.accent;
     }
     touch := TouchArea {
-        mouse-cursor: pointer;
+        mouse-cursor: default;
         clicked => root.clicked();
     }
 }
@@ -228,7 +228,7 @@ component TrayButton inherits Rectangle {
         background: Theme.warning;
     }
     touch := TouchArea {
-        mouse-cursor: pointer;
+        mouse-cursor: default;
         clicked => root.activate(item.key);
         pointer-event(event) => {
             if (event.button == PointerEventButton.right && event.kind == PointerEventKind.down) {
@@ -260,7 +260,7 @@ component PopupCloseButton inherits Rectangle {
         vertical-alignment: center;
     }
     touch := TouchArea {
-        mouse-cursor: pointer;
+        mouse-cursor: default;
         clicked => root.clicked();
     }
 }
@@ -402,7 +402,7 @@ component QuickSettingCard inherits Rectangle {
     touch := TouchArea {
         enabled: root.enabled;
         clicked => root.clicked();
-        mouse-cursor: root.enabled ? pointer : default;
+        mouse-cursor: default;
     }
 }
 
@@ -494,7 +494,7 @@ component QuickSlider inherits Rectangle {
                     }
                     TouchArea {
                         enabled: root.mute-control;
-                        mouse-cursor: root.mute-control ? pointer : default;
+                        mouse-cursor: default;
                         clicked => root.toggle-mute();
                     }
                 }
@@ -682,7 +682,7 @@ component CommandAction inherits Rectangle {
         }
     }
     touch := TouchArea {
-        mouse-cursor: pointer;
+        mouse-cursor: default;
         clicked => root.clicked();
     }
 }
@@ -916,7 +916,7 @@ export component BarWindow inherits Window {
                 }
                 TouchArea {
                     clicked => { root.open-calendar(); }
-                    mouse-cursor: pointer;
+                    mouse-cursor: default;
                 }
             }
             if show-notifications: IconButton {
@@ -1068,7 +1068,7 @@ export component BarWindow inherits Window {
                 }
                 TouchArea {
                     clicked => { root.open-calendar(); }
-                    mouse-cursor: pointer;
+                    mouse-cursor: default;
                 }
             }
             if show-notifications: IconButton {
@@ -1648,7 +1648,7 @@ export component WindowSwitcherWindow inherits Window {
                                 }
                             }
                             TouchArea {
-                                mouse-cursor: pointer;
+                                mouse-cursor: default;
                                 clicked => root.choose(index);
                             }
                         }
@@ -1946,7 +1946,7 @@ export component TrayMenuWindow inherits Window {
                                 }
                                 touch := TouchArea {
                                     enabled: entry.enabled;
-                                    mouse-cursor: entry.enabled ? pointer : default;
+                                    mouse-cursor: default;
                                     clicked => root.select(entry.item-id);
                                 }
                             }
