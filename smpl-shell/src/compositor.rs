@@ -365,7 +365,8 @@ impl HyprlandWorker {
                     Ok(0) => break,
                     Ok(_) => {
                         let event = String::from_utf8_lossy(&buffer);
-                        if event.starts_with("movewindow") || event.starts_with("changefloatingmode")
+                        if event.starts_with("movewindow")
+                            || event.starts_with("changefloatingmode")
                         {
                             // The bar may have been displaced externally; force re-placement.
                             *panel_ack
@@ -1194,6 +1195,7 @@ struct NiriPlacement<'a> {
 struct NiriLiveState {
     workspaces: Vec<NiriWorkspace>,
     windows: Vec<NiriWindow>,
+    window_mru: Vec<u64>,
     layouts: NiriKeyboardLayouts,
 }
 
@@ -1218,6 +1220,7 @@ impl NiriLiveState {
             if let Some(windows) = event.get("windows") {
                 if let Ok(windows) = serde_json::from_value(windows.clone()) {
                     self.windows = windows;
+                    self.reconcile_window_mru();
                     changed = true;
                 }
             }
@@ -1233,18 +1236,23 @@ impl NiriLiveState {
                     } else {
                         self.windows.push(window);
                     }
+                    self.reconcile_window_mru();
                     changed = true;
                 }
             }
         } else if let Some(event) = event.get("WindowClosed") {
             if let Some(id) = event.get("id").and_then(serde_json::Value::as_u64) {
                 self.windows.retain(|window| window.id != id);
+                self.window_mru.retain(|window_id| *window_id != id);
                 changed = true;
             }
         } else if let Some(event) = event.get("WindowFocusChanged") {
             let focused = event.get("id").and_then(serde_json::Value::as_u64);
             for window in &mut self.windows {
                 window.is_focused = Some(window.id) == focused;
+            }
+            if let Some(id) = focused {
+                promote_window(&mut self.window_mru, id);
             }
             changed = true;
         } else if let Some(event) = event.get("WorkspaceActivated") {
@@ -1324,9 +1332,15 @@ impl NiriLiveState {
             .is_some_and(|window| {
                 is_native_popup(window.app_id.as_deref(), window.title.as_deref())
             });
-        let windows = self
-            .windows
-            .iter()
+        let mut ordered_windows = self.windows.iter().collect::<Vec<_>>();
+        ordered_windows.sort_by_key(|window| {
+            self.window_mru
+                .iter()
+                .position(|id| *id == window.id)
+                .unwrap_or(self.window_mru.len())
+        });
+        let windows = ordered_windows
+            .into_iter()
             .filter(|window| !is_shell_surface(window.app_id.as_deref(), window.title.as_deref()))
             .map(|window| {
                 let workspace = window
@@ -1347,7 +1361,6 @@ impl NiriLiveState {
                 }
             })
             .collect::<Vec<_>>();
-        let windows = focused_windows_first(windows);
         let monitors = outputs
             .into_iter()
             .filter_map(|output| {
@@ -1418,6 +1431,23 @@ impl NiriLiveState {
             error: String::new(),
         }
     }
+
+    fn reconcile_window_mru(&mut self) {
+        let ids = self
+            .windows
+            .iter()
+            .map(|window| window.id)
+            .collect::<Vec<_>>();
+        self.window_mru.retain(|id| ids.contains(id));
+        if let Some(focused) = self.windows.iter().find(|window| window.is_focused) {
+            promote_window(&mut self.window_mru, focused.id);
+        }
+        for id in ids {
+            if !self.window_mru.contains(&id) {
+                self.window_mru.push(id);
+            }
+        }
+    }
 }
 
 struct X11Worker {
@@ -1468,8 +1498,9 @@ impl X11Worker {
                 ("ok", serde_json::json!(true)),
             ],
         );
+        let mut window_mru = Vec::new();
         loop {
-            match connection.snapshot() {
+            match connection.snapshot(&mut window_mru) {
                 Ok(state) => publish(&state_tx, state),
                 Err(error) => publish(&state_tx, error_state(CompositorKind::X11, error)),
             }
@@ -1479,7 +1510,7 @@ impl X11Worker {
                     Ok(Some(_event)) => break,
                     Ok(None) => {
                         if x11_snapshot_due(last_snapshot, std::time::Instant::now()) {
-                            match connection.snapshot() {
+                            match connection.snapshot(&mut window_mru) {
                                 Ok(state) => publish(&state_tx, state),
                                 Err(error) => {
                                     publish(&state_tx, error_state(CompositorKind::X11, error))
@@ -1553,7 +1584,7 @@ impl X11Context {
         Ok(reply.value)
     }
 
-    fn snapshot(&self) -> Result<CompositorState, WorkerError> {
+    fn snapshot(&self, window_mru: &mut Vec<u32>) -> Result<CompositorState, WorkerError> {
         use x11rb::connection::Connection;
         use x11rb::protocol::xproto::ConnectionExt;
 
@@ -1593,6 +1624,21 @@ impl X11Context {
         let mut clients = u32_list(client_order).collect::<Vec<_>>();
         clients.reverse();
         let active_window = u32_property(&self.property(self.root, active_atom)?).unwrap_or(0);
+        window_mru.retain(|window| clients.contains(window));
+        if active_window != 0 && clients.contains(&active_window) {
+            promote_window(window_mru, active_window);
+        }
+        for client in &clients {
+            if !window_mru.contains(client) {
+                window_mru.push(*client);
+            }
+        }
+        clients.sort_by_key(|client| {
+            window_mru
+                .iter()
+                .position(|window| window == client)
+                .unwrap_or(window_mru.len())
+        });
         let mut windows = clients
             .iter()
             .filter_map(|client| {
@@ -1910,6 +1956,11 @@ fn focused_windows_first(mut windows: Vec<Window>) -> Vec<Window> {
     windows
 }
 
+fn promote_window<T: PartialEq + Copy>(mru: &mut Vec<T>, window: T) {
+    mru.retain(|candidate| *candidate != window);
+    mru.insert(0, window);
+}
+
 #[derive(Debug, Deserialize)]
 struct HyprPanelClient {
     address: String,
@@ -2211,6 +2262,19 @@ mod tests {
         assert_eq!(state.monitors[0].connector, "DP-1");
         assert_eq!(state.workspaces[0].id, 1);
         assert_eq!(state.monitors[0].width, 2880);
+        live.apply_event(&serde_json::json!({
+            "WindowsChanged": {
+                "windows": [
+                    {"id": 7, "app_id": "first", "title": "First", "is_focused": false},
+                    {"id": 8, "app_id": "second", "title": "Second", "is_focused": true}
+                ]
+            }
+        }));
+        live.apply_event(&serde_json::json!({
+            "WindowFocusChanged": {"id": 7}
+        }));
+        let state = live.snapshot(Vec::new());
+        assert!(matches!(state.windows[0].handle, WindowHandle::Niri(7)));
     }
 
     #[test]

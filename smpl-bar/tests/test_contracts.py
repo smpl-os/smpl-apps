@@ -391,6 +391,10 @@ class SmplBarContracts(unittest.TestCase):
         self.assertIn("key-released(event)", switcher)
         self.assertIn("event.text == Key.Alt", switcher)
         self.assertIn("WindowEvent::KeyReleased", source)
+        self.assertIn("if !popups.borrow().has_visible_popup()", source)
+        self.assertIn("fn has_visible_popup(&self)", source)
+        self.assertIn("window_mru", compositor)
+        self.assertIn("promote_window", compositor)
         self.assertNotIn("hyprctl", source)
 
     def test_quick_settings_escape_closes_popup_but_not_persistent_panel(self):

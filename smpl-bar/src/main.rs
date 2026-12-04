@@ -1762,9 +1762,12 @@ fn commit_window_switcher(
     // Closing the chooser lets the compositor restore its previous focus asynchronously.
     for delay in [60, 200] {
         let compositor = compositor.clone();
+        let popups = popups.clone();
         let handle = handle.clone();
         slint::Timer::single_shot(Duration::from_millis(delay), move || {
-            compositor.send(Action::FocusWindow(handle));
+            if !popups.borrow().has_visible_popup() {
+                compositor.send(Action::FocusWindow(handle));
+            }
         });
     }
     true
@@ -2543,6 +2546,36 @@ struct PopupWindows {
 }
 
 impl PopupWindows {
+    fn has_visible_popup(&self) -> bool {
+        self.quick
+            .as_ref()
+            .is_some_and(|window| window.window().is_visible())
+            || self
+                .usb
+                .as_ref()
+                .is_some_and(|window| window.window().is_visible())
+            || self
+                .overview
+                .as_ref()
+                .is_some_and(|window| window.window().is_visible())
+            || self
+                .keypad
+                .as_ref()
+                .is_some_and(|window| window.window().is_visible())
+            || self
+                .identify
+                .iter()
+                .any(|window| window.window().is_visible())
+            || self
+                .tray_menu
+                .as_ref()
+                .is_some_and(|window| window.window().is_visible())
+            || self
+                .window_switcher
+                .as_ref()
+                .is_some_and(|window| window.ui.window().is_visible())
+    }
+
     fn close_all(&mut self) {
         if let Some(window) = &self.quick {
             let _ = window.hide();
