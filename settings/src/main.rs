@@ -12,6 +12,7 @@ mod mouse;
 mod power;
 mod printing;
 mod taskbar;
+mod wallpaper;
 mod wifi;
 mod xkb_labels;
 mod xr;
@@ -2544,6 +2545,48 @@ fn main() -> Result<(), slint::PlatformError> {
             ui.set_xr_capture_index(s.capture_index);
             ui.set_xr_prefer_dmabuf(s.prefer_dmabuf);
             ui.set_xr_headtracking(s.headtracking);
+        }
+
+        {
+            let refresh = |weak: slint::Weak<MainWindow>| {
+                std::thread::spawn(move || {
+                    let name = wallpaper::current_name();
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(ui) = weak.upgrade() {
+                            ui.set_wallpaper_name(name.into());
+                        }
+                    });
+                });
+            };
+            let weak = ui.as_weak();
+            ui.on_wallpaper_refresh(move || refresh(weak.clone()));
+            let weak = ui.as_weak();
+            ui.on_wallpaper_choose(move || {
+                let weak = weak.clone();
+                std::thread::spawn(move || {
+                    if wallpaper::choose_and_apply() {
+                        let name = wallpaper::current_name();
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(ui) = weak.upgrade() {
+                                ui.set_wallpaper_name(name.into());
+                            }
+                        });
+                    }
+                });
+            });
+            let weak = ui.as_weak();
+            ui.on_wallpaper_clear(move || {
+                let weak = weak.clone();
+                std::thread::spawn(move || {
+                    if wallpaper::clear() {
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(ui) = weak.upgrade() {
+                                ui.set_wallpaper_name(slint::SharedString::new());
+                            }
+                        });
+                    }
+                });
+            });
         }
 
         // Initial load so the tab is populated before first open.

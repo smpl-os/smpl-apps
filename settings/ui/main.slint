@@ -2303,6 +2303,10 @@ export component MainWindow inherits Window {
     callback disp-revert-changes();
     callback disp-refresh-monitors();
     callback disp-tab-entered();
+    callback wallpaper-choose();
+    callback wallpaper-refresh();
+    callback wallpaper-clear();
+    in-out property <string> wallpaper-name: "";
     callback disp-identify-monitors();
     callback disp-use-saved();             // reload monitors.conf as saved
     callback disp-keep-current();          // save the active layout
@@ -2693,6 +2697,7 @@ export component MainWindow inherits Window {
             focus-scope.focus();
         }
         if root.active-tab == 3 { root.disp-tab-entered(); }
+        if root.active-tab == 3 { root.wallpaper-refresh(); }
         if root.active-tab == 4 { root.power-refresh(); }
         if root.active-tab == 5 { root.kb-load(); }
         if root.active-tab == 6 { root.tb-refresh(); }
@@ -5023,6 +5028,70 @@ export component MainWindow inherits Window {
                             enabled: root.disp-can-apply;
                             mouse-cursor: root.disp-can-apply ? pointer : default;
                             clicked => { root.disp-apply-changes(); }
+                        }
+                    }
+                }
+
+                // Wallpaper
+                Rectangle {
+                    border-radius: 6px;
+                    background: Theme.panel;
+                    VerticalLayout {
+                        padding: 12px;
+                        spacing: 8px;
+                        Text {
+                            text: "Wallpaper";
+                            color: Theme.fg;
+                            font-size: Typography.heading;
+                            font-weight: 600;
+                        }
+                        Text {
+                            text: root.wallpaper-name == "" ? "Theme default (changes with the theme)" : root.wallpaper-name;
+                            color: Theme.fg_dim;
+                            font-size: Typography.body;
+                            overflow: elide;
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            alignment: start;
+                            Rectangle {
+                                height: Typography.compact-control;
+                                width: wp-choose-text.preferred-width + 24px;
+                                border-radius: 4px;
+                                background: wp-choose-touch.has-hover ? Theme.accent : Theme.bg_light;
+                                wp-choose-text := Text {
+                                    text: "Choose image…";
+                                    color: wp-choose-touch.has-hover ? Theme.bg : Theme.fg;
+                                    font-size: Typography.body;
+                                    vertical-alignment: center;
+                                    horizontal-alignment: center;
+                                    width: parent.width;
+                                    height: parent.height;
+                                }
+                                wp-choose-touch := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.wallpaper-choose(); }
+                                }
+                            }
+                            Rectangle {
+                                height: Typography.compact-control;
+                                width: wp-clear-text.preferred-width + 24px;
+                                border-radius: 4px;
+                                background: wp-clear-touch.has-hover ? Theme.accent : Theme.bg_light;
+                                wp-clear-text := Text {
+                                    text: "Use theme default";
+                                    color: wp-clear-touch.has-hover ? Theme.bg : Theme.fg;
+                                    font-size: Typography.body;
+                                    vertical-alignment: center;
+                                    horizontal-alignment: center;
+                                    width: parent.width;
+                                    height: parent.height;
+                                }
+                                wp-clear-touch := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.wallpaper-clear(); }
+                                }
+                            }
                         }
                     }
                 }

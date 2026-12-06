@@ -744,6 +744,7 @@ impl Launcher {
         if !ui.window().is_visible() {
             trace("show");
             self.refresh_sources(&ui);
+            fit_to_monitor(&ui);
             if let Err(error) = ui.show() {
                 eprintln!("start-menu: cannot show the menu: {error}");
                 return;
@@ -1229,6 +1230,53 @@ fn init_trace() {
 
 /// Prints CLOCK_MONOTONIC seconds, the clock of Python's `time.monotonic()`,
 /// so external measurements can be lined up with these events.
+const MENU_WIDTH: f32 = 520.0;
+const MENU_HEIGHT: f32 = 580.0;
+/// Bar height plus a margin the menu must leave free above the bar.
+const BAR_CLEARANCE: f32 = 45.0;
+const MIN_MENU_HEIGHT: f32 = 320.0;
+
+/// Logical height of the focused monitor from `hyprctl monitors` output.
+fn focused_monitor_logical_height(text: &str) -> Option<f32> {
+    let block = text
+        .split("Monitor ")
+        .find(|b| b.lines().any(|l| l.trim() == "focused: yes"))?;
+    let mode = block.lines().find_map(|l| {
+        let l = l.trim();
+        let (w, rest) = l.split_once('x')?;
+        let (h, _) = rest.split_once('@')?;
+        Some((w.parse::<f32>().ok()?, h.parse::<f32>().ok()?))
+    })?;
+    let field = |name: &str| {
+        block
+            .lines()
+            .find_map(|l| l.trim().strip_prefix(name))
+            .and_then(|v| v.trim().parse::<f32>().ok())
+    };
+    let scale = field("scale:").filter(|s| *s > 0.0).unwrap_or(1.0);
+    let rotated = field("transform:").is_some_and(|t| (t as i32) % 2 == 1);
+    let pixels = if rotated { mode.0 } else { mode.1 };
+    Some(pixels / scale)
+}
+
+fn menu_height_for(monitor_logical_height: f32) -> f32 {
+    (monitor_logical_height - BAR_CLEARANCE).clamp(MIN_MENU_HEIGHT, MENU_HEIGHT)
+}
+
+/// The compositor places the menu above the bar; on a small or highly scaled
+/// screen a fixed-height window would overflow, so shrink it to fit.
+fn fit_to_monitor(ui: &MainWindow) {
+    let height = std::process::Command::new("hyprctl")
+        .arg("monitors")
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .and_then(|o| focused_monitor_logical_height(&String::from_utf8_lossy(&o.stdout)))
+        .map_or(MENU_HEIGHT, menu_height_for);
+    ui.window()
+        .set_size(slint::LogicalSize::new(MENU_WIDTH, height));
+}
+
 fn trace(event: &str) {
     if TRACE.load(Ordering::Relaxed) {
         let mut now = libc::timespec { tv_sec: 0, tv_nsec: 0 };
@@ -1252,6 +1300,15 @@ fn trace_rendering(ui: &MainWindow) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn menu_fits_small_scaled_monitors() {
+        let text = "Monitor eDP-1 (ID 0):\n\t1920x1080@60.00000 at 0x0\n\tscale: 2.00\n\ttransform: 0\n\tfocused: yes\n\nMonitor HDMI-A-1 (ID 1):\n\t3840x2160@60.00000 at 0x0\n\tscale: 1.00\n\ttransform: 0\n\tfocused: no\n";
+        let h = super::focused_monitor_logical_height(text).unwrap();
+        assert_eq!(h, 540.0);
+        assert_eq!(super::menu_height_for(h), 495.0);
+        assert_eq!(super::menu_height_for(1440.0), 580.0);
+    }
+
     use super::*;
 
     fn make_app(name: &str, exec: &str, category: &str, search_only: bool) -> AppEntry {
