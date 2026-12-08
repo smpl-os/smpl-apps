@@ -1266,7 +1266,7 @@ fn menu_height_for(monitor_logical_height: f32) -> f32 {
 /// The compositor places the menu above the bar; on a small or highly scaled
 /// screen a fixed-height window would overflow, so shrink it to fit.
 fn fit_to_monitor(ui: &MainWindow) {
-    let height = std::process::Command::new("hyprctl")
+    let height = signals::command("hyprctl")
         .arg("monitors")
         .output()
         .ok()

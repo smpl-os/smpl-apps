@@ -24,7 +24,6 @@ version    = "0.8.57"
 edition    = "2021"
 authors    = ["smplOS <https://github.com/smpl-os>"]
 license    = "MIT"
-repository = "https://github.com/smpl-os/smpl-apps"
 
 # ── Shared dependency versions ───────────────────────────────────────────────
 # Bump here to update all apps at once.
