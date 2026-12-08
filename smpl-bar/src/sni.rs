@@ -972,18 +972,34 @@ async fn run(
             return;
         }
     };
-    let rule = zbus::MatchRule::builder()
-        .msg_type(MessageType::Signal)
-        .build();
-    let mut messages =
-        match zbus::MessageStream::for_match_rule(rule, &worker.connection, Some(128)).await {
-            Ok(messages) => messages,
+    // Match only the signals handled below. A catch-all signal match fills the bounded queue on a
+    // busy bus, which stalls the connection's reader and leaves the broker buffering for this peer
+    // until it exhausts the whole user's D-Bus quota.
+    let rules = [
+        ("org.freedesktop.DBus", Some("NameOwnerChanged")),
+        (WATCHER, None),
+        (ITEM_INTERFACE, None),
+    ];
+    let mut streams = Vec::new();
+    for (interface, member) in rules {
+        let mut rule = zbus::MatchRule::builder()
+            .msg_type(MessageType::Signal)
+            .interface(interface)
+            .expect("static interface name");
+        if let Some(member) = member {
+            rule = rule.member(member).expect("static member name");
+        }
+        match zbus::MessageStream::for_match_rule(rule.build(), &worker.connection, Some(128)).await
+        {
+            Ok(stream) => streams.push(stream),
             Err(error) => {
                 worker.last_error = error.to_string();
                 worker.publish_status();
                 return;
             }
-        };
+        }
+    }
+    let mut messages = futures::stream::select_all(streams);
     let mut refresh = tokio::time::interval(Duration::from_secs(30));
     refresh.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     worker.refresh_registry().await;
