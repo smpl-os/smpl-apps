@@ -57,6 +57,18 @@ struct SearchResult {
     tab-index: int,
 }
 
+struct ThemeEntry {
+    id: string,
+    label: string,
+    active: bool,
+}
+
+struct WallpaperEntry {
+    path: string,
+    name: string,
+    active: bool,
+}
+
 struct PrintPrinter {
     name: string,
     summary: string,
@@ -2306,7 +2318,16 @@ export component MainWindow inherits Window {
     callback wallpaper-choose();
     callback wallpaper-refresh();
     callback wallpaper-clear();
+    callback wallpaper-use(string);
+    callback wallpaper-remove(string);
+    callback wallpaper-auto-set(int, bool);
     in-out property <string> wallpaper-name: "";
+    in-out property <[WallpaperEntry]> wallpaper-library: [];
+    in-out property <int> wallpaper-auto-minutes: 0;
+    in-out property <bool> wallpaper-auto-shuffle: true;
+    callback theme-refresh();
+    callback theme-apply(string);
+    in-out property <[ThemeEntry]> theme-entries: [];
     callback disp-identify-monitors();
     callback disp-use-saved();             // reload monitors.conf as saved
     callback disp-keep-current();          // save the active layout
@@ -2697,7 +2718,8 @@ export component MainWindow inherits Window {
             focus-scope.focus();
         }
         if root.active-tab == 3 { root.disp-tab-entered(); }
-        if root.active-tab == 3 { root.wallpaper-refresh(); }
+        if root.active-tab == 15 { root.wallpaper-refresh(); }
+        if root.active-tab == 14 { root.theme-refresh(); }
         if root.active-tab == 4 { root.power-refresh(); }
         if root.active-tab == 5 { root.kb-load(); }
         if root.active-tab == 6 { root.tb-refresh(); }
@@ -3107,6 +3129,28 @@ export component MainWindow inherits Window {
                     }
 
                     TabButton {
+                        label: "Theme";
+                        icon: "\u{25D0}";
+                        active: root.active-tab == 14;
+                        clicked => {
+                            root.active-tab = 14;
+                            root.dropdown-open = false;
+                            focus-scope.focus();
+                        }
+                    }
+
+                    TabButton {
+                        label: "Wallpapers";
+                        icon: "\u{25A3}";
+                        active: root.active-tab == 15;
+                        clicked => {
+                            root.active-tab = 15;
+                            root.dropdown-open = false;
+                            focus-scope.focus();
+                        }
+                    }
+
+                    TabButton {
                         label: "Printing";
                         icon: "\u{1F5A8}";
                         active: root.active-tab == 13;
@@ -3213,6 +3257,174 @@ export component MainWindow inherits Window {
 
             // Sidebar separator
             Rectangle { width: 1px; background: Theme.bg_lighter; }
+
+            // ══════════════════════════════════════════════════════════════
+            // THEME TAB
+            // ══════════════════════════════════════════════════════════════
+            if root.active-tab == 14: Rectangle {
+                horizontal-stretch: 1;
+                vertical-stretch: 1;
+                clip: true;
+                theme-flick := Flickable {
+                    width: parent.width - 6px;
+                    height: parent.height;
+                    viewport-width: self.width;
+                    VerticalLayout {
+                        padding: 12px;
+                        spacing: 12px;
+                        alignment: start;
+                        Text { text: "Theme"; color: Theme.fg; font-size: Typography.title; font-weight: 600; }
+                        Text {
+                            text: "Colors for the desktop, the taskbar and every smplOS app. A theme may also bring its own wallpapers unless you picked one under Wallpapers.";
+                            color: Theme.fg_dim;
+                            wrap: word-wrap;
+                        }
+                        for t in root.theme-entries: Rectangle {
+                            height: Typography.compact-control + 8px;
+                            border-radius: 6px;
+                            border-width: t.active ? 2px : 0px;
+                            border-color: Theme.accent;
+                            background: theme-row-touch.has-hover ? Theme.bg_lighter : Theme.panel;
+                            HorizontalLayout {
+                                padding-left: 12px;
+                                padding-right: 12px;
+                                spacing: 8px;
+                                Text {
+                                    text: t.label;
+                                    color: Theme.fg;
+                                    font-size: Typography.body;
+                                    vertical-alignment: center;
+                                    horizontal-stretch: 1;
+                                    overflow: elide;
+                                }
+                                Text {
+                                    text: t.active ? "\u{2713} Active" : "";
+                                    color: Theme.accent;
+                                    font-size: Typography.secondary;
+                                    vertical-alignment: center;
+                                }
+                            }
+                            theme-row-touch := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.theme-apply(t.id); }
+                            }
+                        }
+                    }
+                }
+                ScrollIndicator {
+                    x: parent.width - 5px;
+                    height: parent.height;
+                    viewport-height: theme-flick.viewport-height;
+                    viewport-y: theme-flick.viewport-y;
+                    visible-height: theme-flick.height;
+                }
+            }
+
+            // ══════════════════════════════════════════════════════════════
+            // WALLPAPERS TAB
+            // ══════════════════════════════════════════════════════════════
+            if root.active-tab == 15: Rectangle {
+                horizontal-stretch: 1;
+                vertical-stretch: 1;
+                clip: true;
+                wp-flick := Flickable {
+                    width: parent.width - 6px;
+                    height: parent.height;
+                    viewport-width: self.width;
+                    VerticalLayout {
+                        padding: 12px;
+                        spacing: 12px;
+                        alignment: start;
+                        Text { text: "Wallpapers"; color: Theme.fg; font-size: Typography.title; font-weight: 600; }
+                        Text {
+                            text: root.wallpaper-name == "" ? "Using the theme's own wallpapers (they change with the theme)." : "Current: " + root.wallpaper-name;
+                            color: Theme.fg_dim;
+                            wrap: word-wrap;
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            alignment: start;
+                            KeypadButton { text: "Add image…"; clicked => { root.wallpaper-choose(); } }
+                            KeypadButton { text: "Use theme default"; clicked => { root.wallpaper-clear(); } }
+                        }
+
+                        Rectangle {
+                            border-radius: 6px;
+                            background: Theme.panel;
+                            VerticalLayout {
+                                padding: 12px;
+                                spacing: 8px;
+                                Text { text: "Change automatically"; color: Theme.fg; font-size: Typography.heading; font-weight: 600; }
+                                Text {
+                                    text: "Rotates through your wallpapers below (or the theme's own if you have none). Costs nothing between changes.";
+                                    color: Theme.fg_dim;
+                                    font-size: Typography.secondary;
+                                    wrap: word-wrap;
+                                }
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    alignment: start;
+                                    for opt[i] in [{ m: 0, l: "Off" }, { m: 5, l: "5 min" }, { m: 15, l: "15 min" }, { m: 30, l: "30 min" }, { m: 60, l: "1 hour" }, { m: 360, l: "6 hours" }, { m: 1440, l: "Daily" }]: KeypadButton {
+                                        text: opt.l;
+                                        primary: root.wallpaper-auto-minutes == opt.m;
+                                        clicked => { root.wallpaper-auto-set(opt.m, root.wallpaper-auto-shuffle); }
+                                    }
+                                }
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    alignment: start;
+                                    KeypadButton {
+                                        text: "Shuffle";
+                                        primary: root.wallpaper-auto-shuffle;
+                                        clicked => { root.wallpaper-auto-set(root.wallpaper-auto-minutes, true); }
+                                    }
+                                    KeypadButton {
+                                        text: "In order";
+                                        primary: !root.wallpaper-auto-shuffle;
+                                        clicked => { root.wallpaper-auto-set(root.wallpaper-auto-minutes, false); }
+                                    }
+                                }
+                            }
+                        }
+
+                        Text { text: "Your wallpapers"; color: Theme.fg; font-size: Typography.heading; font-weight: 600; }
+                        if root.wallpaper-library.length == 0: Text {
+                            text: "None yet. Use Add image… to add JPG, PNG or WebP files.";
+                            color: Theme.fg_dim;
+                            wrap: word-wrap;
+                        }
+                        for w in root.wallpaper-library: Rectangle {
+                            height: Typography.compact-control + 8px;
+                            border-radius: 6px;
+                            border-width: w.active ? 2px : 0px;
+                            border-color: Theme.accent;
+                            background: Theme.panel;
+                            HorizontalLayout {
+                                padding-left: 12px;
+                                padding-right: 8px;
+                                spacing: 8px;
+                                Text {
+                                    text: (w.active ? "\u{2713} " : "") + w.name;
+                                    color: Theme.fg;
+                                    font-size: Typography.body;
+                                    vertical-alignment: center;
+                                    horizontal-stretch: 1;
+                                    overflow: elide;
+                                }
+                                KeypadButton { y: 4px; text: "Use"; primary: !w.active; clicked => { root.wallpaper-use(w.path); } }
+                                KeypadButton { y: 4px; text: "Remove"; clicked => { root.wallpaper-remove(w.name); } }
+                            }
+                        }
+                    }
+                }
+                ScrollIndicator {
+                    x: parent.width - 5px;
+                    height: parent.height;
+                    viewport-height: wp-flick.viewport-height;
+                    viewport-y: wp-flick.viewport-y;
+                    visible-height: wp-flick.height;
+                }
+            }
 
             // ══════════════════════════════════════════════════════════════
             // PRINTING TAB
@@ -5032,69 +5244,6 @@ export component MainWindow inherits Window {
                     }
                 }
 
-                // Wallpaper
-                Rectangle {
-                    border-radius: 6px;
-                    background: Theme.panel;
-                    VerticalLayout {
-                        padding: 12px;
-                        spacing: 8px;
-                        Text {
-                            text: "Wallpaper";
-                            color: Theme.fg;
-                            font-size: Typography.heading;
-                            font-weight: 600;
-                        }
-                        Text {
-                            text: root.wallpaper-name == "" ? "Theme default (changes with the theme)" : root.wallpaper-name;
-                            color: Theme.fg_dim;
-                            font-size: Typography.body;
-                            overflow: elide;
-                        }
-                        HorizontalLayout {
-                            spacing: 8px;
-                            alignment: start;
-                            Rectangle {
-                                height: Typography.compact-control;
-                                width: wp-choose-text.preferred-width + 24px;
-                                border-radius: 4px;
-                                background: wp-choose-touch.has-hover ? Theme.accent : Theme.bg_light;
-                                wp-choose-text := Text {
-                                    text: "Choose image…";
-                                    color: wp-choose-touch.has-hover ? Theme.bg : Theme.fg;
-                                    font-size: Typography.body;
-                                    vertical-alignment: center;
-                                    horizontal-alignment: center;
-                                    width: parent.width;
-                                    height: parent.height;
-                                }
-                                wp-choose-touch := TouchArea {
-                                    mouse-cursor: pointer;
-                                    clicked => { root.wallpaper-choose(); }
-                                }
-                            }
-                            Rectangle {
-                                height: Typography.compact-control;
-                                width: wp-clear-text.preferred-width + 24px;
-                                border-radius: 4px;
-                                background: wp-clear-touch.has-hover ? Theme.accent : Theme.bg_light;
-                                wp-clear-text := Text {
-                                    text: "Use theme default";
-                                    color: wp-clear-touch.has-hover ? Theme.bg : Theme.fg;
-                                    font-size: Typography.body;
-                                    vertical-alignment: center;
-                                    horizontal-alignment: center;
-                                    width: parent.width;
-                                    height: parent.height;
-                                }
-                                wp-clear-touch := TouchArea {
-                                    mouse-cursor: pointer;
-                                    clicked => { root.wallpaper-clear(); }
-                                }
-                            }
-                        }
-                    }
-                }
                 }
                 }
 

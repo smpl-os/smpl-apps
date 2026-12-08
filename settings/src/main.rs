@@ -2548,43 +2548,100 @@ fn main() -> Result<(), slint::PlatformError> {
         }
 
         {
-            let refresh = |weak: slint::Weak<MainWindow>| {
+            fn refresh(weak: slint::Weak<MainWindow>) {
                 std::thread::spawn(move || {
                     let name = wallpaper::current_name();
+                    let lib = wallpaper::library();
+                    let (minutes, shuffle) = wallpaper::auto_status();
                     let _ = slint::invoke_from_event_loop(move || {
                         if let Some(ui) = weak.upgrade() {
                             ui.set_wallpaper_name(name.into());
+                            let rows: Vec<WallpaperEntry> = lib
+                                .into_iter()
+                                .map(|w| WallpaperEntry {
+                                    path: w.path.into(),
+                                    name: w.name.into(),
+                                    active: w.active,
+                                })
+                                .collect();
+                            ui.set_wallpaper_library(slint::ModelRc::new(slint::VecModel::from(rows)));
+                            ui.set_wallpaper_auto_minutes(minutes);
+                            ui.set_wallpaper_auto_shuffle(shuffle);
                         }
                     });
                 });
-            };
+            }
+            // Run a blocking helper off the UI thread, then reload the tab.
+            fn act(weak: &slint::Weak<MainWindow>, f: impl FnOnce() + Send + 'static) {
+                let weak = weak.clone();
+                std::thread::spawn(move || {
+                    f();
+                    refresh(weak);
+                });
+            }
             let weak = ui.as_weak();
             ui.on_wallpaper_refresh(move || refresh(weak.clone()));
             let weak = ui.as_weak();
             ui.on_wallpaper_choose(move || {
-                let weak = weak.clone();
-                std::thread::spawn(move || {
-                    if wallpaper::choose_and_apply() {
-                        let name = wallpaper::current_name();
-                        let _ = slint::invoke_from_event_loop(move || {
-                            if let Some(ui) = weak.upgrade() {
-                                ui.set_wallpaper_name(name.into());
-                            }
-                        });
-                    }
+                act(&weak, || {
+                    wallpaper::choose_and_add();
                 });
             });
             let weak = ui.as_weak();
             ui.on_wallpaper_clear(move || {
+                act(&weak, || {
+                    wallpaper::clear();
+                });
+            });
+            let weak = ui.as_weak();
+            ui.on_wallpaper_use(move |p| {
+                let p = p.to_string();
+                act(&weak, move || {
+                    wallpaper::use_image(&p);
+                });
+            });
+            let weak = ui.as_weak();
+            ui.on_wallpaper_remove(move |n| {
+                let n = n.to_string();
+                act(&weak, move || {
+                    wallpaper::remove(&n);
+                });
+            });
+            let weak = ui.as_weak();
+            ui.on_wallpaper_auto_set(move |m, shuffle| {
+                act(&weak, move || {
+                    wallpaper::auto_set(m, shuffle);
+                });
+            });
+
+            fn refresh_themes(weak: slint::Weak<MainWindow>) {
+                std::thread::spawn(move || {
+                    let list = wallpaper::themes();
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(ui) = weak.upgrade() {
+                            let rows: Vec<ThemeEntry> = list
+                                .into_iter()
+                                .map(|t| ThemeEntry {
+                                    id: t.id.into(),
+                                    label: t.label.into(),
+                                    active: t.active,
+                                })
+                                .collect();
+                            ui.set_theme_entries(slint::ModelRc::new(slint::VecModel::from(rows)));
+                        }
+                    });
+                });
+            }
+            let weak = ui.as_weak();
+            ui.on_theme_refresh(move || refresh_themes(weak.clone()));
+            let weak = ui.as_weak();
+            ui.on_theme_apply(move |id| {
+                let id = id.to_string();
                 let weak = weak.clone();
                 std::thread::spawn(move || {
-                    if wallpaper::clear() {
-                        let _ = slint::invoke_from_event_loop(move || {
-                            if let Some(ui) = weak.upgrade() {
-                                ui.set_wallpaper_name(slint::SharedString::new());
-                            }
-                        });
-                    }
+                    wallpaper::apply_theme(&id);
+                    refresh_themes(weak.clone());
+                    refresh(weak);
                 });
             });
         }
