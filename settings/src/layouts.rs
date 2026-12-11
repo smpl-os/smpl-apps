@@ -502,11 +502,14 @@ fn input_options(content: &str) -> String {
 }
 
 fn switch_options(options: &str) -> String {
-    const SWITCH: &str = "grp:alt_shift_toggle";
+    // Alt+Shift is owned by the OS layout-toggle helper; XKB's own Alt+Shift
+    // group toggle would double-toggle and break Alt+Shift+Tab, so it is dropped.
+    const SWITCH: &str = "grp:alt_space_toggle";
+    const LEGACY: &str = "grp:alt_shift_toggle";
     let mut result: Vec<&str> = options
         .split(',')
         .map(str::trim)
-        .filter(|option| !option.is_empty() && *option != SWITCH)
+        .filter(|option| !option.is_empty() && *option != SWITCH && *option != LEGACY)
         .collect();
     result.push(SWITCH);
     result.join(",")
@@ -584,10 +587,10 @@ mod tests {
     #[test]
     fn switch_option_is_preserved_exactly_once() {
         assert_eq!(
-            switch_options("ctrl:nocaps,grp:alt_shift_toggle,altwin:menu_win,grp:alt_shift_toggle"),
-            "ctrl:nocaps,altwin:menu_win,grp:alt_shift_toggle"
+            switch_options("ctrl:nocaps,grp:alt_shift_toggle,altwin:menu_win,grp:alt_space_toggle"),
+            "ctrl:nocaps,altwin:menu_win,grp:alt_space_toggle"
         );
-        assert_eq!(switch_options(""), "grp:alt_shift_toggle");
+        assert_eq!(switch_options(""), "grp:alt_space_toggle");
     }
 
     #[test]
@@ -597,7 +600,7 @@ mod tests {
             ["eval", expression] => {
                 assert_eq!(
                     *expression,
-                    r#"hl.config({ input = { kb_layout = "us,ru", kb_variant = ",phonetic", kb_options = "ctrl:nocaps,grp:alt_shift_toggle" } })"#
+                    r#"hl.config({ input = { kb_layout = "us,ru", kb_variant = ",phonetic", kb_options = "ctrl:nocaps,grp:alt_space_toggle" } })"#
                 );
                 reply("ok\n")
             }
@@ -608,13 +611,13 @@ mod tests {
             &runner,
             "us,ru",
             ",phonetic",
-            "ctrl:nocaps,grp:alt_shift_toggle",
+            "ctrl:nocaps,grp:alt_space_toggle",
         )
         .unwrap();
         assert_eq!(runner.calls().len(), 2);
         assert_eq!(
             runner.calls()[1],
-            "hyprctl eval hl.config({ input = { kb_layout = \"us,ru\", kb_variant = \",phonetic\", kb_options = \"ctrl:nocaps,grp:alt_shift_toggle\" } })"
+            "hyprctl eval hl.config({ input = { kb_layout = \"us,ru\", kb_variant = \",phonetic\", kb_options = \"ctrl:nocaps,grp:alt_space_toggle\" } })"
         );
     }
 
@@ -625,7 +628,7 @@ mod tests {
             ["--batch", batch] => {
                 assert_eq!(
                     *batch,
-                    "keyword input:kb_layout us,ru; keyword input:kb_variant ,phonetic; keyword input:kb_options ctrl:nocaps,grp:alt_shift_toggle"
+                    "keyword input:kb_layout us,ru; keyword input:kb_variant ,phonetic; keyword input:kb_options ctrl:nocaps,grp:alt_space_toggle"
                 );
                 reply("ok\nok\nok\n")
             }
@@ -636,7 +639,7 @@ mod tests {
             &runner,
             "us,ru",
             ",phonetic",
-            "ctrl:nocaps,grp:alt_shift_toggle",
+            "ctrl:nocaps,grp:alt_space_toggle",
         )
         .unwrap();
         assert_eq!(runner.calls().len(), 2);
