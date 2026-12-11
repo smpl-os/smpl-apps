@@ -61,6 +61,7 @@ def run_private_settings_probe(cases, name="mouse-editor"):
             DISPLAY=f"127.0.0.1:{number}", XAUTHORITY=str(authority),
             HOME=str(home), XDG_CONFIG_HOME=str(home / ".config"),
             TMPDIR=str(private / "tmp"),
+            RUST_MIN_STACK="67108864",  # debug Slint MainWindow overflows the 2 MiB test thread
             SMPL_MOUSE_PROBE_PRIVATE_DISPLAY="1",
             SMPL_SETTINGS_PROBE_PRIVATE_DISPLAY="1",
             SLINT_SCALE_FACTOR="1", WINIT_X11_SCALE_FACTOR="1",
