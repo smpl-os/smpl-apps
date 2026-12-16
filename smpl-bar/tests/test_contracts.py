@@ -76,7 +76,7 @@ class SmplBarContracts(unittest.TestCase):
         self.assertNotIn("icon: root.monitor-label", ui)
         self.assertIn("if item.has-icon && item.themed-icon: Image", ui)
         self.assertIn("if item.has-icon && !item.themed-icon: Image", ui)
-        self.assertIn("colorize: Theme.fg", ui)
+        self.assertIn("colorize: item.attention ? Theme.warning : Theme.fg", ui)
         apply_system = source[source.index("fn apply_system"):source.index("fn apply_provider_state")]
         self.assertNotIn("set_keyboard_visible", apply_system)
         self.assertIn("state.keyboard.visible", source)

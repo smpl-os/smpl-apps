@@ -887,7 +887,6 @@ export component BarWindow inherits Window {
             if show-sni: HorizontalLayout {
                 spacing: 1px;
                 alignment: end;
-                horizontal-stretch: 0;
                 width: max(0px, root.sni-items.length * 23px - 1px);
                 for item in root.sni-items: TrayButton {
                     item: item;
@@ -1040,7 +1039,6 @@ export component BarWindow inherits Window {
             if show-sni: VerticalLayout {
                 spacing: 1px;
                 alignment: center;
-                vertical-stretch: 0;
                 height: max(0px, root.sni-items.length * 29px - 1px);
                 for item in root.sni-items: TrayButton {
                     item: item;
