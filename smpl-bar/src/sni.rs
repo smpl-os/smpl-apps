@@ -1154,7 +1154,48 @@ fn decode_pixmap(width: i32, height: i32, data: Vec<u8>) -> Option<TrayIcon> {
     })
 }
 
+/// Grayscale glyphs, or glyphs drawn in a single hue on a transparent
+/// background (such as a red microphone). Either can be recolored from the
+/// theme without losing their shape.
 fn is_monochrome_rgba(rgba: &[u8]) -> bool {
+    is_grayscale_rgba(rgba) || is_single_hue_glyph_rgba(rgba)
+}
+
+fn is_single_hue_glyph_rgba(rgba: &[u8]) -> bool {
+    let mut visible = 0usize;
+    let mut total = 0usize;
+    let mut reference: Option<f32> = None;
+    for pixel in rgba.as_chunks::<4>().0 {
+        total += 1;
+        if pixel[3] <= 8 {
+            continue;
+        }
+        visible += 1;
+        let max = pixel[0].max(pixel[1]).max(pixel[2]);
+        let min = pixel[0].min(pixel[1]).min(pixel[2]);
+        if max - min < 40 {
+            return false;
+        }
+        let (r, g, b) = (f32::from(pixel[0]), f32::from(pixel[1]), f32::from(pixel[2]));
+        let span = f32::from(max - min);
+        let hue = if max == pixel[0] {
+            ((g - b) / span).rem_euclid(6.0)
+        } else if max == pixel[1] {
+            (b - r) / span + 2.0
+        } else {
+            (r - g) / span + 4.0
+        } * 60.0;
+        let first = *reference.get_or_insert(hue);
+        let delta = (hue - first).abs();
+        if delta.min(360.0 - delta) > 30.0 {
+            return false;
+        }
+    }
+    // A full-bleed single-color tile would turn into a solid block.
+    visible > 0 && visible * 4 <= total * 3
+}
+
+fn is_grayscale_rgba(rgba: &[u8]) -> bool {
     let mut has_visible = false;
     for pixel in rgba.as_chunks::<4>().0 {
         if pixel[3] <= 8 {
@@ -1377,6 +1418,21 @@ mod tests {
         );
         assert!(decode_pixmap(300, 300, vec![]).is_none());
         assert!(decode_pixmap(-1, 1, vec![]).is_none());
+    }
+
+    #[test]
+    fn single_hue_glyphs_on_transparency_are_recolored() {
+        let glyph = |pixels: &[[u8; 4]]| TrayIcon::Pixmap {
+            width: pixels.len() as u32,
+            height: 1,
+            rgba: pixels.concat(),
+        };
+        let red = glyph(&[[0, 0, 0, 0], [230, 60, 60, 255], [200, 40, 50, 120], [0, 0, 0, 0]]);
+        let red_on_white = glyph(&[[255, 255, 255, 255], [230, 60, 60, 255]]);
+        let two_hues = glyph(&[[0, 0, 0, 0], [230, 60, 60, 255], [60, 90, 230, 255]]);
+        assert!(red.is_recolorable());
+        assert!(!red_on_white.is_recolorable());
+        assert!(!two_hues.is_recolorable());
     }
 
     #[test]

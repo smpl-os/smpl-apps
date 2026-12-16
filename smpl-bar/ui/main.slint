@@ -192,7 +192,7 @@ component TrayButton inherits Rectangle {
         y: (parent.height - self.height) / 2;
         source: item.icon-image;
         image-fit: contain;
-        colorize: Theme.fg;
+        colorize: item.attention ? Theme.warning : Theme.fg;
     }
     if item.has-icon && !item.themed-icon: Image {
         width: 16px;
@@ -888,7 +888,7 @@ export component BarWindow inherits Window {
                 spacing: 1px;
                 alignment: end;
                 horizontal-stretch: 0;
-                width: root.sni-items.length * 23px;
+                width: max(0px, root.sni-items.length * 23px - 1px);
                 for item in root.sni-items: TrayButton {
                     item: item;
                     activate(key) => root.sni-activate(key);
@@ -1041,7 +1041,7 @@ export component BarWindow inherits Window {
                 spacing: 1px;
                 alignment: center;
                 vertical-stretch: 0;
-                height: root.sni-items.length * 29px;
+                height: max(0px, root.sni-items.length * 29px - 1px);
                 for item in root.sni-items: TrayButton {
                     item: item;
                     activate(key) => root.sni-activate(key);
