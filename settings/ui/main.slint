@@ -2163,6 +2163,29 @@ export component MainWindow inherits Window {
     in property <string> power-profile-status: "";
     in property <string> power-action-status: "";
 
+    // ── Memory tab properties ──
+    // Current values come from smplos-swap; the sliders edit the pending
+    // ones, and only Apply changes the system.
+    in property <bool> memory-loaded: false;
+    in property <bool> memory-busy: false;
+    in property <bool> memory-error: false;
+    in property <string> memory-status: "";
+    in property <int> memory-ram-gib: 0;
+    in property <int> memory-free-gib: 0;
+    in property <int> memory-zram-gib: 0;
+    in property <int> memory-zram-max-gib: 0;
+    in property <int> memory-disk-gib: 0;
+    in property <int> memory-disk-max-gib: 0;
+    in property <string> memory-swap-path: "";
+    in property <bool> memory-hibernate: false;
+    in-out property <int> memory-zram-pending: 0;
+    in-out property <int> memory-disk-pending: 0;
+    out property <bool> memory-changed: root.memory-zram-pending != root.memory-zram-gib
+        || root.memory-disk-pending != root.memory-disk-gib;
+    callback memory-refresh();
+    callback memory-apply(int, int);
+    callback memory-revert();
+
     // ── About tab properties ──
     in property <string> app-version: "dev";
     in property <string> about-version: "dev";
@@ -2721,6 +2744,7 @@ export component MainWindow inherits Window {
         if root.active-tab == 15 { root.wallpaper-refresh(); }
         if root.active-tab == 14 { root.theme-refresh(); }
         if root.active-tab == 4 { root.power-refresh(); }
+        if root.active-tab == 16 { root.memory-refresh(); }
         if root.active-tab == 5 { root.kb-load(); }
         if root.active-tab == 6 { root.tb-refresh(); }
         if root.active-tab == 7 || root.active-tab == 8 { root.conn-section = root.active-tab; root.conn-refresh(); }
@@ -3184,6 +3208,17 @@ export component MainWindow inherits Window {
                     }
 
                     TabButton {
+                        label: "Memory";
+                        icon: "\u{1F5C2}";
+                        active: root.active-tab == 16;
+                        clicked => {
+                            root.active-tab = 16;
+                            root.dropdown-open = false;
+                            focus-scope.focus();
+                        }
+                    }
+
+                    TabButton {
                         label: "Keybindings";
                         icon: "\u{2318}";
                         active: root.active-tab == 5;
@@ -3257,6 +3292,162 @@ export component MainWindow inherits Window {
 
             // Sidebar separator
             Rectangle { width: 1px; background: Theme.bg_lighter; }
+
+            // ══════════════════════════════════════════════════════════════
+            // MEMORY TAB
+            // ══════════════════════════════════════════════════════════════
+            if root.active-tab == 16: Rectangle {
+                horizontal-stretch: 1;
+                vertical-stretch: 1;
+                clip: true;
+                border-width: root.highlight-setting != "" && root.highlight-blink-on ? 2px : 0px;
+                border-color: Theme.accent;
+                memory-flick := Flickable {
+                    width: parent.width - 6px;
+                    height: parent.height;
+                    viewport-width: self.width;
+                    VerticalLayout {
+                        padding: 12px;
+                        spacing: 12px;
+                        alignment: start;
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Text {
+                                text: "Memory";
+                                color: Theme.fg;
+                                font-size: Typography.title;
+                                font-weight: 600;
+                                horizontal-stretch: 1;
+                                vertical-alignment: center;
+                            }
+                            KeypadButton {
+                                text: root.memory-busy ? "Working…" : "Refresh";
+                                enabled: !root.memory-busy;
+                                clicked => { root.memory-refresh(); }
+                            }
+                        }
+                        Text {
+                            text: "When RAM runs out, swap keeps apps running more slowly instead of closing them. Move the sliders, then press Apply: nothing changes while you drag.";
+                            color: Theme.fg_dim;
+                            wrap: word-wrap;
+                        }
+                        if root.memory-loaded: Text {
+                            text: "RAM " + root.memory-ram-gib + " GiB  ·  free disk " + root.memory-free-gib + " GiB";
+                            color: Theme.fg_dim;
+                            font-size: Typography.secondary;
+                        }
+
+                        // ── Zram ──
+                        Rectangle {
+                            border-radius: 6px;
+                            background: Theme.panel;
+                            VerticalLayout {
+                                padding: 12px;
+                                spacing: 8px;
+                                Text { text: "Compressed RAM (zram)"; color: Theme.fg; font-size: Typography.body; font-weight: 600; }
+                                Text {
+                                    text: "Fastest swap: compresses pages in RAM. Uses no disk. Now " + root.memory-zram-gib + " GiB.";
+                                    color: Theme.fg_dim;
+                                    font-size: Typography.secondary;
+                                    wrap: word-wrap;
+                                }
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    ThemeSlider {
+                                        horizontal-stretch: 1;
+                                        minimum: 0;
+                                        maximum: max(1, root.memory-zram-max-gib);
+                                        step: 1;
+                                        value: root.memory-zram-pending;
+                                        enabled: root.memory-loaded && !root.memory-busy;
+                                        changed(v) => { root.memory-zram-pending = round(v); }
+                                    }
+                                    Text {
+                                        text: root.memory-zram-pending == 0 ? "Off" : root.memory-zram-pending + " GiB";
+                                        color: Theme.fg;
+                                        font-size: Typography.secondary;
+                                        vertical-alignment: center;
+                                        horizontal-alignment: right;
+                                        width: 64px;
+                                    }
+                                }
+                            }
+                        }
+
+                        // ── Disk swap ──
+                        Rectangle {
+                            border-radius: 6px;
+                            background: Theme.panel;
+                            VerticalLayout {
+                                padding: 12px;
+                                spacing: 8px;
+                                Text { text: "Disk swap"; color: Theme.fg; font-size: Typography.body; font-weight: 600; }
+                                Text {
+                                    text: "Slower, but large: a swap file at " + root.memory-swap-path + " for long builds and heavy workloads. Takes that much disk space. Now " + root.memory-disk-gib + " GiB.";
+                                    color: Theme.fg_dim;
+                                    font-size: Typography.secondary;
+                                    wrap: word-wrap;
+                                }
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    ThemeSlider {
+                                        horizontal-stretch: 1;
+                                        minimum: 0;
+                                        maximum: max(1, root.memory-disk-max-gib);
+                                        step: 1;
+                                        value: root.memory-disk-pending;
+                                        enabled: root.memory-loaded && !root.memory-busy && !root.memory-hibernate;
+                                        changed(v) => { root.memory-disk-pending = round(v); }
+                                    }
+                                    Text {
+                                        text: root.memory-disk-pending == 0 ? "Off" : root.memory-disk-pending + " GiB";
+                                        color: Theme.fg;
+                                        font-size: Typography.secondary;
+                                        vertical-alignment: center;
+                                        horizontal-alignment: right;
+                                        width: 64px;
+                                    }
+                                }
+                                if root.memory-hibernate: Text {
+                                    text: "This system resumes from hibernation through this swap file, so its size is locked.";
+                                    color: Theme.warning;
+                                    font-size: Typography.secondary;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+
+                        if root.memory-status != "": Text {
+                            text: root.memory-status;
+                            color: root.memory-error ? Theme.warning : Theme.fg_dim;
+                            wrap: word-wrap;
+                        }
+
+                        HorizontalLayout {
+                            spacing: 8px;
+                            alignment: end;
+                            KeypadButton {
+                                text: "Revert";
+                                enabled: root.memory-loaded && !root.memory-busy && root.memory-changed;
+                                clicked => { root.memory-revert(); }
+                            }
+                            KeypadButton {
+                                text: "Apply";
+                                primary: true;
+                                enabled: root.memory-loaded && !root.memory-busy && root.memory-changed;
+                                clicked => { root.memory-apply(root.memory-zram-pending, root.memory-disk-pending); }
+                            }
+                        }
+                    }
+                }
+                ScrollIndicator {
+                    x: parent.width - 5px;
+                    height: parent.height;
+                    viewport-height: memory-flick.viewport-height;
+                    viewport-y: memory-flick.viewport-y;
+                    visible-height: memory-flick.height;
+                }
+            }
 
             // ══════════════════════════════════════════════════════════════
             // THEME TAB

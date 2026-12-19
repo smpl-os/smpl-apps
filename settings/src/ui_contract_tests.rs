@@ -1467,3 +1467,35 @@ fn mouse_page_shows_the_model_and_only_reports_changes() {
     assert!(page.contains("root.ms-identifying ? \"Stop identifying\" : \"Identify buttons\""));
     assert!(page.contains("enabled: root.ms-backend-ready;"));
 }
+
+#[test]
+fn memory_tab_reads_on_entry_and_changes_the_system_only_on_apply() {
+    let main = include_str!("main.rs");
+    for label in ["Memory", "Swap", "Swap File", "Disk Swap", "Zram", "Virtual Memory"] {
+        assert!(main.contains(&format!("(\"{label}\", \"memory\", 16)")));
+    }
+    assert!(main.contains("\"memory\" | \"swap\" => 16"));
+    assert!(main.contains("memory::install(&ui)"));
+    assert!(UI.contains("label: \"Memory\""));
+    // Its own index: 14 and 15 are Theme and Wallpapers.
+    assert_eq!(UI.matches("if root.active-tab == 16: Rectangle").count(), 1);
+    assert!(UI.contains("if root.active-tab == 16 { root.memory-refresh(); }"));
+
+    let tab = UI
+        .split("// MEMORY TAB")
+        .nth(1)
+        .unwrap()
+        .split("// THEME TAB")
+        .next()
+        .unwrap();
+    // Dragging only stores the pending size; Apply is the one path to the helper.
+    assert!(tab.contains("changed(v) => { root.memory-zram-pending = round(v); }"));
+    assert!(tab.contains("changed(v) => { root.memory-disk-pending = round(v); }"));
+    assert_eq!(tab.matches("root.memory-apply(").count(), 1);
+    assert!(tab.contains("clicked => { root.memory-apply(root.memory-zram-pending, root.memory-disk-pending); }"));
+    assert!(tab.contains("viewport-height: memory-flick.viewport-height"));
+
+    let wiring = include_str!("memory.rs");
+    assert!(wiring.contains("std::thread::Builder::new()"));
+    assert!(wiring.contains("Command::new(\"pkexec\")"));
+}

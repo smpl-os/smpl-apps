@@ -8,6 +8,7 @@ mod instance;
 mod keybindings;
 mod keypad;
 mod layouts;
+mod memory;
 mod mouse;
 mod power;
 mod printing;
@@ -151,6 +152,13 @@ fn settings_search_index() -> Vec<(&'static str, &'static str, i32)> {
         ("Suspend Timeout", "power", 4),
         ("Shutdown After", "power", 4),
         ("Sleep", "power", 4),
+        // Memory
+        ("Memory", "memory", 16),
+        ("Swap", "memory", 16),
+        ("Swap File", "memory", 16),
+        ("Disk Swap", "memory", 16),
+        ("Zram", "memory", 16),
+        ("Virtual Memory", "memory", 16),
         // Keybindings
         ("Keybindings", "keybindings", 5),
         ("Keyboard Shortcuts", "keybindings", 5),
@@ -669,6 +677,7 @@ fn main() -> Result<(), slint::PlatformError> {
                         "keypad" => 11,
                         "mouse" => 12,
                         "printing" | "printers" => 13,
+                        "memory" | "swap" => 16,
                         _ => 0,
                     };
                     requested_tab = Some(initial_tab);
@@ -899,6 +908,10 @@ fn main() -> Result<(), slint::PlatformError> {
     // ── Power tab init ───────────────────────────────────────────────────────
 
     let _power_timer = power::install(&ui);
+
+    // ── Memory tab init (reads its values when the tab is opened) ────────────
+
+    memory::install(&ui);
 
     // ── About tab init ───────────────────────────────────────────────────────
 
@@ -2727,6 +2740,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 "keypad" => "Keypad",
                 "mouse" => "Mouse",
                 "printing" => "Printing",
+                "memory" => "Memory",
                 _ => key,
             }
         }
